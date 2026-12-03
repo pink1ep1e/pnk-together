@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { attachPlayer } from "../lib/player.ts";
+
+test("RUTUBE waits for content after consecutive ads even when adStart is missing", () => {
+  const origin = "https://rutube.ru";
+  const browser = new EventTarget();
+  const sent = [];
+  const states = [];
+  const frame = {
+    contentWindow: { postMessage: (message) => sent.push(JSON.parse(message).type) },
+    remove() {},
+  };
+  globalThis.window = browser;
+  globalThis.document = { createElement: () => frame };
+
+  function receive(type, data) {
+    const message = new Event("message");
+    Object.assign(message, { origin, source: frame.contentWindow, data: { type, data } });
+    browser.dispatchEvent(message);
+  }
+
+  const detach = attachPlayer({ provider: "rutube", url: `${origin}/play/embed/video` }, { append() {} }, {
+    ready(player) { player.play(); },
+    status(state, details) { states.push([state, details]); },
+    blocked() {},
+    error() {},
+  });
+  try {
+    receive("player:ready");
+    receive("player:changeState", { state: "advert" });
+    receive("player:changeState", { state: "seeked" });
+    receive("player:adEnd", { aformat: "preroll1" });
+    receive("player:changeState", { state: "advert" });
+    receive("player:adStart", { aformat: "preroll2" });
+    receive("player:rollState", { state: "complete", type: "preroll2" });
+    receive("player:adEnd", { aformat: "preroll2" });
+    receive("player:changeState", { state: "buffering" });
+
+    assert.deepEqual(sent, ["player:play"]);
+    assert.deepEqual(states, [
+      ["ad-pending", undefined],
+      ["advertising", { preroll: true }],
+    ]);
+
+    receive("player:changeState", { state: "playing" });
+    assert.deepEqual(states[2], ["ad-ended", { contentState: "playing" }]);
+    receive("player:changeState", { state: "pause" });
+    assert.deepEqual(states[3], ["paused", undefined]);
+  } finally {
+    detach();
+    delete globalThis.window;
+    delete globalThis.document;
+  }
+});

@@ -1,0 +1,60 @@
+import { NextRequest, NextResponse } from "next/server";
+import { appOrigin, callbackUrl, clientId, cookieOptions, idInternal, returnPath } from "@/lib/config";
+import { db } from "@/lib/db.mjs";
+import { createSession, digest, sessionAge, sessionCookie } from "@/lib/session.mjs";
+
+export async function GET(req: NextRequest) {
+  const state = req.nextUrl.searchParams.get("state") ?? "";
+  const code = req.nextUrl.searchParams.get("code");
+  const stateCookie = `together_oauth_${state}`;
+  const next = /^[\w-]{43}$/.test(state) ? req.cookies.get(stateCookie)?.value : undefined;
+  const failure = NextResponse.redirect(new URL("/?auth=failed", appOrigin));
+  if (!next) return failure;
+  failure.cookies.set(stateCookie, "", { ...cookieOptions, maxAge: 0 });
+  const secret = process.env.PNK_ID_CLIENT_SECRET;
+  if (!code || !secret) return failure;
+
+  try {
+    const tokenResponse = await fetch(new URL("/api/oauth/token", idInternal), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        grant_type: "authorization_code", code, redirect_uri: callbackUrl,
+        client_id: clientId, client_secret: secret,
+      }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(10000),
+    });
+    const tokenResult = await tokenResponse.json();
+    const token = tokenResult.data?.access_token ?? tokenResult.access_token;
+    if (!tokenResponse.ok || typeof token !== "string") {
+      console.warn("PNK ID token exchange failed", tokenResponse.status);
+      return failure;
+    }
+    const profileResponse = await fetch(new URL("/api/oauth/userinfo", idInternal), {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+      signal: AbortSignal.timeout(10000),
+    });
+    const profile = (await profileResponse.json()).data;
+    if (!profileResponse.ok || typeof profile?.sub !== "string" || !profile.sub) {
+      console.warn("PNK ID profile request failed", profileResponse.status);
+      return failure;
+    }
+    const name = [profile.name, profile.preferred_username]
+      .find((value) => typeof value === "string" && value.trim())?.trim().slice(0, 80) || "Участник";
+    await db.user.upsert({
+      where: { id: profile.sub }, update: { name }, create: { id: profile.sub, name },
+    });
+    const session = await createSession(profile.sub);
+    const previous = req.cookies.get(sessionCookie)?.value;
+    if (previous) await db.session.deleteMany({ where: { hash: digest(previous) } });
+    const res = NextResponse.redirect(new URL(returnPath(next), appOrigin));
+    res.cookies.set(stateCookie, "", { ...cookieOptions, maxAge: 0 });
+    res.cookies.set(sessionCookie, session, { ...cookieOptions, maxAge: sessionAge });
+    return res;
+  } catch (error) {
+    console.error("PNK ID callback failed", error instanceof Error ? error.name : "UnknownError");
+    return failure;
+  }
+}

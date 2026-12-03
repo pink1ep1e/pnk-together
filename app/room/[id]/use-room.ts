@@ -1,0 +1,103 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { io, type Socket } from "socket.io-client";
+import type { ChatMessage, Person, Playback, PlaybackCommand, Snapshot } from "@/lib/room";
+
+function mergeMessages(existing: ChatMessage[], incoming: ChatMessage[]) {
+  return [...new Map([...existing, ...incoming].map((item) => [item.id, item])).values()]
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)).slice(-100);
+}
+
+export function useRoom(roomId: string) {
+  const conn = useRef<Socket | null>(null);
+  const clock = useRef(0);
+  const [epoch, setEpoch] = useState(0);
+  const [playback, setPlayback] = useState<Playback | null>(null);
+  const [people, setPeople] = useState<Person[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [status, setStatus] = useState<"connecting" | "online" | "offline" | "expired">("connecting");
+  const [error, setError] = useState("");
+
+  const apply = useCallback((update: Playback) => {
+    setPlayback((old) => !old || update.version > old.version ? update : old);
+  }, []);
+
+  useEffect(() => {
+    const socket = io({ auth: { roomId } });
+    conn.current = socket;
+    let closed = false;
+    let connection = 0;
+    async function ping() {
+      const started = Date.now();
+      try {
+        const result = await socket.timeout(4000).emitWithAck("room:clock", null) as { now?: number };
+        if (!closed && typeof result.now === "number") clock.current = result.now - (started + Date.now()) / 2;
+      } catch { /* Keep the last clock offset until the next sample. */ }
+    }
+    socket.on("connect", async () => {
+      const attempt = ++connection;
+      try {
+        const [snapshot] = await Promise.all([
+          socket.timeout(6000).emitWithAck("room:snapshot", null) as Promise<Snapshot & { error?: string }>,
+          ping(),
+        ]);
+        if (closed || attempt !== connection || !socket.connected) return;
+        if (snapshot.error) throw new Error(snapshot.error);
+        apply(snapshot.playback);
+        setPeople(snapshot.people);
+        setMessages((old) => mergeMessages(old, snapshot.messages));
+        setStatus("online");
+        setEpoch((value) => value + 1);
+        setError("");
+      } catch {
+        if (closed || attempt !== connection) return;
+        setStatus("offline");
+        setError("Не удалось загрузить комнату. Обновите страницу.");
+      }
+    });
+    socket.on("disconnect", () => {
+      connection++;
+      setStatus((value) => value === "expired" ? value : "offline");
+    });
+    socket.on("connect_error", (reason) => {
+      setStatus(reason.message === "auth" ? "expired" : "offline");
+    });
+    socket.on("session:expired", () => setStatus("expired"));
+    socket.on("room:playback", apply);
+    socket.on("room:people", setPeople);
+    socket.on("room:message", (item: ChatMessage) => setMessages((old) => mergeMessages(old, [item])));
+    const timer = window.setInterval(() => { if (socket.connected) void ping(); }, 25000);
+    return () => {
+      closed = true;
+      clearInterval(timer);
+      socket.removeAllListeners();
+      socket.disconnect();
+      conn.current = null;
+    };
+  }, [roomId, apply]);
+
+  async function send(event: string, input: PlaybackCommand | string) {
+    const socket = conn.current;
+    if (!socket?.connected) {
+      setError("Нет подключения к комнате. Попробуйте ещё раз.");
+      return false;
+    }
+    try {
+      const result = await socket.timeout(5000).emitWithAck(event, input) as
+        { error?: string; playback?: Playback; message?: ChatMessage };
+      setError(result.error || "");
+      if (result.playback) apply(result.playback);
+      if (result.message) {
+        const item = result.message;
+        setMessages((old) => mergeMessages(old, [item]));
+      }
+      return !result.error;
+    } catch {
+      setError("Сервер комнаты не ответил. Попробуйте ещё раз.");
+      return false;
+    }
+  }
+
+  return { playback, people, messages, status, error, send, clock, epoch };
+}

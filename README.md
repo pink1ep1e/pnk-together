@@ -1,0 +1,28 @@
+# PNK Together
+
+Комнаты для совместного просмотра видео. Next.js App Router, Socket.IO и PostgreSQL через Prisma.
+
+## Запуск
+
+1. Выполните `npm ci`.
+2. Скопируйте `.env.example` в `.env` и заполните `DATABASE_URL`, `TOGETHER_URL`, `PNK_ID_URL` и `PNK_ID_CLIENT_SECRET`.
+3. Выполните `npm run db:deploy`, затем `npm run dev`. По умолчанию приложение открывается на `http://localhost:3000`.
+4. Для рабочего сервера используйте `npm run build` и `npm start`. Reverse proxy должен передавать исходный `Host` и поддерживать WebSocket Upgrade для `/socket.io/`.
+
+`PORT` и `HOST` задаются окружением процесса. По умолчанию процесс слушает `127.0.0.1:3000`. Если локально работают Together и Mail, запустите их на разных портах и используйте точный адрес Together в OAuth. При запуске за HTTPS задайте внешний HTTPS-адрес в `TOGETHER_URL`. Для обращения к ID по внутреннему адресу используйте `PNK_ID_INTERNAL_URL`.
+
+## Интеграция с PNK ID
+
+Together использует тот же first-party сценарий, что и Mail. Вместе с параметром `service=together` он передаёт в PNK ID callback и состояние попытки входа. Изменения в исходниках PNK ID также собраны в [интеграционном патче](integrations/pnk-id.patch) для переноса в другой checkout.
+
+1. В окружении PNK ID задайте `NEXT_PUBLIC_TOGETHER_URL` с адресом из `TOGETHER_URL` и `PNK_TOGETHER_OAUTH_CLIENT_SECRET` с секретом из `PNK_ID_CLIENT_SECRET`.
+2. В проекте PNK ID выполните `npx tsx scripts/register-together-client.ts`. Команда добавит или обновит только OAuth-клиент `pnk-together` с точным callback и областями `openid` и `profile`.
+3. Пересоберите и перезапустите PNK ID с заданным `NEXT_PUBLIC_TOGETHER_URL`.
+
+Для локального входа нужны веб PNK ID и его Nest API. Например, веб доступен на `http://localhost:3100`, а API на `http://localhost:3101`. При таком запуске задайте в вебе PNK ID `NEXT_PUBLIC_ID_API_URL=http://localhost:3101` и `ID_API_INTERNAL_URL=http://127.0.0.1:3101`. Nest API должен разрешать origin веба PNK ID, а оба процесса должны использовать одну базу PNK ID и одинаковый JWT issuer.
+
+## Просмотр
+
+Ссылка-приглашение открывает комнату после входа через PNK ID. Ведущий пользуется кнопками и ползунком Together под плеером. Участник подключается к воспроизведению автоматически, когда это позволяет браузер. Если автозапуск заблокирован, есть кнопка «Присоединиться к просмотру». Громкость и полноэкранный режим локальные. После переподключения клиент запрашивает актуальную версию воспроизведения и последние сообщения. Источник видео открывается в браузере участника.
+
+Поддерживаются ссылки на YouTube, VK Видео, RUTUBE и прямые HTTPS-адреса MP4 или WebM. Произвольные iframe и страницы сторонних плееров требуют отдельной интеграции.

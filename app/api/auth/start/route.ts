@@ -1,0 +1,20 @@
+import { randomBytes } from "node:crypto";
+import { NextRequest, NextResponse } from "next/server";
+import { appOrigin, callbackUrl, cookieOptions, idOrigin, returnPath } from "@/lib/config";
+
+export function GET(req: NextRequest) {
+  if (!process.env.PNK_ID_CLIENT_SECRET) {
+    return NextResponse.redirect(new URL("/?auth=setup", appOrigin));
+  }
+  const state = randomBytes(32).toString("base64url");
+  const next = returnPath(req.nextUrl.searchParams.get("next"));
+  const target = new URL("/login", idOrigin);
+  const continuation = new URL("/api/auth/continue", idOrigin);
+  continuation.search = new URLSearchParams({ service: "together", redirect_uri: callbackUrl, state }).toString();
+  target.search = new URLSearchParams({
+    service: "together", state, next: continuation.pathname + continuation.search,
+  }).toString();
+  const res = NextResponse.redirect(target);
+  res.cookies.set(`together_oauth_${state}`, next, { ...cookieOptions, maxAge: 20 * 60 });
+  return res;
+}

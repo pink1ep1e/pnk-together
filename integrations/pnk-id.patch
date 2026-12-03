@@ -1,0 +1,103 @@
+diff --git a/src/lib/services.ts b/src/lib/services.ts
+index 1a10350..9a269a8 100644
+--- a/src/lib/services.ts
++++ b/src/lib/services.ts
+@@ -47,6 +47,10 @@ const TASKS_ORIGIN =
+   process.env.NEXT_PUBLIC_TASKS_URL?.replace(/\/$/, "") ||
+   "https://tasks.pncode.ru";
+ 
++const TOGETHER_ORIGIN =
++  process.env.NEXT_PUBLIC_TOGETHER_URL?.replace(/\/$/, "") ||
++  "http://localhost:3000";
++
+ export const DEFAULT_SERVICE: ServiceBrand = {
+   id: "id",
+   clientIds: [],
+@@ -101,6 +105,22 @@ export const SERVICES: ServiceBrand[] = [
+     oauthClientId: "pnk-tasks",
+     oauthRedirectUri: `${TASKS_ORIGIN}/api/auth/callback/pnk-id`,
+   },
++  {
++    ...DEFAULT_SERVICE,
++    id: "together",
++    clientIds: ["pnk-together"],
++    name: "pnk Together",
++    logoSrc: "/logo-together.svg",
++    logoAlt: "pnk Together",
++    logoWidth: 104,
++    logoHeight: 97,
++    homeHref: TOGETHER_ORIGIN,
++    registerTitle: "Создать аккаунт pnk Together",
++    footerLine: "pnk Together — совместный просмотр видео.",
++    postAuthUrl: TOGETHER_ORIGIN,
++    oauthClientId: "pnk-together",
++    oauthRedirectUri: `${TOGETHER_ORIGIN}/api/auth/callback/pnk-id`,
++  },
+   {
+     id: "mail",
+     clientIds: ["pnk-mail"],
+diff --git a/public/logo-together.svg b/public/logo-together.svg
+new file mode 100644
+index 0000000..28b40d3
+--- /dev/null
++++ b/public/logo-together.svg
+@@ -0,0 +1,12 @@
++<svg width="4901" height="4586" viewBox="0 0 4901 4586" fill="none" xmlns="http://www.w3.org/2000/svg">
++<path fill="#2B80FE" fill-rule="evenodd" d="M512 1509h3877v2446H512z M1000 2079h631v763h-631z M3270 2079h631v763h-631z"/>
++<rect x="949" y="3955" width="896" height="631" fill="#2B80FE"/>
++<rect x="3056" y="3955" width="896" height="631" fill="#2B80FE"/>
++<rect x="2231" y="878" width="439" height="631" fill="#27477A"/>
++<rect x="1792" y="439" width="439" height="439" fill="#27477A"/>
++<rect x="1353" width="439" height="439" fill="#27477A"/>
++<rect x="914" width="439" height="439" fill="#27477A"/>
++<rect y="2732" width="512" height="898" fill="#2B80FE"/>
++<rect x="4389" y="2732" width="512" height="898" fill="#2B80FE"/>
++</svg>
++
+diff --git a/scripts/register-together-client.ts b/scripts/register-together-client.ts
+new file mode 100644
+index 0000000..7b8a02d
+--- /dev/null
++++ b/scripts/register-together-client.ts
+@@ -0,0 +1,41 @@
++import { createHash } from "node:crypto";
++import { PrismaClient } from "@prisma/client";
++
++async function main() {
++  const secret = process.env.PNK_TOGETHER_OAUTH_CLIENT_SECRET;
++  const origin = process.env.NEXT_PUBLIC_TOGETHER_URL;
++  if (!secret || !origin) {
++    throw new Error("Укажите NEXT_PUBLIC_TOGETHER_URL и PNK_TOGETHER_OAUTH_CLIENT_SECRET.");
++  }
++  const redirect = new URL("/api/auth/callback/pnk-id", origin);
++  if (redirect.protocol !== "https:" && redirect.protocol !== "http:") {
++    throw new Error("NEXT_PUBLIC_TOGETHER_URL должен быть HTTP(S)-адресом.");
++  }
++  const clientId = "pnk-together";
++  const data = {
++    name: "pnk Together",
++    description: "Совместный просмотр видео",
++    logoUrl: "/logo-together.svg",
++    clientSecret: createHash("sha256").update(secret).digest("hex"),
++    redirectUris: JSON.stringify([redirect.href]),
++    scopes: JSON.stringify(["openid", "profile"]),
++    active: true,
++    trusted: true,
++  };
++  const prisma = new PrismaClient();
++  try {
++    await prisma.oAuthClient.upsert({
++      where: { clientId },
++      update: data,
++      create: { ...data, clientId },
++    });
++    console.log(`Зарегистрирован ${clientId} для ${redirect.origin}`);
++  } finally {
++    await prisma.$disconnect();
++  }
++}
++
++main().catch((error: unknown) => {
++  console.error(error instanceof Error ? error.message : "Не удалось зарегистрировать OAuth-клиент.");
++  process.exitCode = 1;
++});
