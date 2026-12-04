@@ -7,7 +7,7 @@ import { MediaPicker } from "@/components/media-picker";
 import { loginHref } from "@/lib/config";
 import { providers } from "@/lib/media";
 import { attachPlayer, type Player } from "@/lib/player";
-import { nativePlaybackCommand, roomTime, type Person, type Playback, type PlaybackCommand, type RoomInfo } from "@/lib/room";
+import { nativePlaybackCommand, roomTime, type Person, type Playback, type PlaybackCommand, type RoomInfo, type RoomPerson } from "@/lib/room";
 import { useRoom } from "./use-room";
 
 function formatTime(seconds: number) {
@@ -20,7 +20,7 @@ function formatTime(seconds: number) {
 const chatTime = new Intl.DateTimeFormat("ru", { hour: "2-digit", minute: "2-digit" });
 
 export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
-  const { playback, messages, people, status, error, send, clock, epoch } = useRoom(room.id);
+  const { playback, messages, people, status, error, send, sharePosition, clock, epoch } = useRoom(room.id);
   const owner = room.ownerId === user.id;
   const { provider, url } = playback?.source ?? room.source;
   const embedded = provider !== "file";
@@ -30,6 +30,10 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
   const fullscreen = useRef<HTMLDivElement>(null);
   const chatLog = useRef<HTMLDivElement>(null);
   const player = useRef<Player | null>(null);
+  const [frameSource, setFrameSource] = useState(room.source);
+  const switchingFrame = useRef(false);
+  const unexpectedSource = useRef<{ url: string; since: number } | null>(null);
+  const lastSharedAt = useRef(0);
   const mode = useRef("paused");
   const contentStarted = useRef(false);
   const catchUpPending = useRef(false);
@@ -101,8 +105,16 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
   };
 
   useEffect(() => {
+    if (frameSource.url === url || player.current?.source?.()?.url === url) return;
+    switchingFrame.current = true;
+    setFrameSource({ provider, url });
+  }, [frameSource.url, provider, url]);
+
+  useEffect(() => {
     const node = mount.current;
     if (!node) return;
+    const embeddedFrame = frameSource.provider !== "file";
+    const rutubeFrame = frameSource.provider === "rutube";
     let active = true;
     setReady(false);
     setBlocked(false);
@@ -118,20 +130,23 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
     adStart.current = null;
     nativeSyncUntil.current = 0;
     nativeRequest.current = null;
+    switchingFrame.current = false;
+    unexpectedSource.current = null;
+    lastSharedAt.current = 0;
     const timer = window.setTimeout(() => setMediaError(true), 17000);
-    const cleanup = attachPlayer({ provider, url }, node, {
+    const cleanup = attachPlayer(frameSource, node, {
       ready(value) {
         if (!active) return;
         clearTimeout(timer);
         player.current = value;
-        if (!embedded) value.volume(volumeRef.current);
+        if (!embeddedFrame) value.volume(volumeRef.current);
         setReady(true);
         setMediaError(false);
       },
       status(value, ad) {
         if (!active) return;
         const adEnded = value === "ad-ended";
-        const firstRutubePlayback = isRutube && value === "playing" && !contentStarted.current;
+        const firstRutubePlayback = rutubeFrame && value === "playing" && !contentStarted.current;
         mode.current = adEnded ? ad?.contentState ?? "buffering" : value;
         setAdvertising(value === "advertising" || value === "ad-pending");
         if (value === "advertising" || adEnded) adChanged.current(value, ad?.preroll);
@@ -140,18 +155,18 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
           setBlocked(false);
           setOfferLocalStart(false);
         }
-        if ((adEnded || firstRutubePlayback) && (!owner || !embedded || latest.current?.playing)) {
+        if ((adEnded || firstRutubePlayback) && (!owner || !embeddedFrame || latest.current?.playing)) {
           catchUpPending.current = true;
           queueMicrotask(() => { if (active) syncNow.current(); });
         }
-        if (adEnded && isRutube) setAdvertisingBreaks((count) => count + 1);
-        if (value === "ended" && !embedded) ended.current();
+        if (adEnded && rutubeFrame) setAdvertisingBreaks((count) => count + 1);
+        if (value === "ended" && !embeddedFrame) ended.current();
       },
       blocked() { if (active) setBlocked(true); },
       error() { if (active) { clearTimeout(timer); setMediaError(true); } },
     });
     return () => { active = false; clearTimeout(timer); player.current = null; cleanup(); };
-  }, [provider, url, embedded, isRutube, owner, retry]);
+  }, [frameSource, owner, retry]);
 
   const playLocal = useCallback((adapter: Player) => {
     const handleError = (reason: unknown) => {
@@ -165,6 +180,8 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
     const adapter = player.current;
     const state = latest.current;
     if (!adapter || !state) return;
+    const observed = adapter.source?.();
+    if (switchingFrame.current || (observed && observed.url !== state.source.url)) return;
     const length = adapter.duration();
     const expected = roomTime(state, Date.now() + clock.current);
     const target = length > 0 ? Math.min(expected, length) : expected;
@@ -221,11 +238,39 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
       }
       const state = latest.current;
       const now = Date.now();
-      if (!nativeOwner || !state || status !== "online" || nativeRequest.current
-        || now < nativeSyncUntil.current || anchoringAfterAd.current) return;
-      const command = nativePlaybackCommand(state, mode.current, time, total, now + clock.current);
-      if (!command) return;
-      const request = send("room:playback", command);
+      if (!state || status !== "online" || switchingFrame.current) return;
+      const observed = adapter.source?.();
+      const localSource = observed ?? frameSource;
+      const isAd = mode.current === "advertising" || mode.current === "ad-pending";
+      if (Number.isFinite(time) && now - lastSharedAt.current >= 1000) {
+        lastSharedAt.current = now;
+        sharePosition({ sourceUrl: localSource.url, position: time, advertising: isAd });
+      }
+      const sourceChanged = observed && observed.url !== state.source.url;
+      if (sourceChanged && !owner) {
+        if (unexpectedSource.current?.url !== observed.url) {
+          unexpectedSource.current = { url: observed.url, since: now };
+        } else if (now - unexpectedSource.current.since > 1500) {
+          switchingFrame.current = true;
+          setFrameSource(state.source);
+          setRetry((value) => value + 1);
+        }
+        return;
+      }
+      unexpectedSource.current = null;
+      if (!nativeOwner || nativeRequest.current || now < nativeSyncUntil.current || anchoringAfterAd.current) return;
+      const command = sourceChanged ? undefined : nativePlaybackCommand(state, mode.current, time, total, now + clock.current);
+      if (!sourceChanged && !command) return;
+      let request;
+      if (sourceChanged) {
+        request = send("room:episode", {
+          previous: state.source.url, url: observed.url,
+          position: isAd || !Number.isFinite(time) ? 0 : Math.max(0, time),
+          playing: mode.current === "playing" || isAd,
+        });
+      } else if (command) {
+        request = send("room:playback", command);
+      } else return;
       nativeRequest.current = request;
       void request.finally(() => {
         if (nativeRequest.current === request) nativeRequest.current = null;
@@ -235,7 +280,7 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
     const display = window.setInterval(sample, 250);
     const resync = window.setInterval(() => sync(), 1500);
     return () => { clearInterval(display); clearInterval(resync); };
-  }, [clock, embedded, nativeOwner, ready, send, status, sync]);
+  }, [clock, embedded, frameSource, nativeOwner, owner, ready, send, sharePosition, status, sync]);
 
   useEffect(() => {
     const log = chatLog.current;
@@ -321,13 +366,21 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
   const seekTime = Math.min(displayTime, duration || 1);
   const canControl = ready && online && !!playback && !mediaError;
   const showPlay = ready && !mediaError && (needActivation || (owner && canControl && !playing));
+  function viewingLabel(person: RoomPerson) {
+    const watching = person.watching;
+    if (!watching || watching.sourceUrl !== url || Date.now() + clock.current - watching.updatedAt > 7000) return "—";
+    return watching.advertising ? "Реклама" : formatTime(watching.position);
+  }
   const roomNotices = <>
     {status !== "online" && <p className="room-notice" role="status">{status === "connecting" ? "Подключаемся к комнате…" :
       status === "expired" ? <a href={loginHref(`/room/${room.id}`)}>Войти снова через PNK ID</a> : "Соединение с комнатой потеряно."}</p>}
     {error && <p className="error room-notice" role="alert">{error}</p>}
   </>;
   const playerTools = <>
-    {!advertising && (ready || mediaError) && <button type="button" className="icon-button" aria-label="Перезагрузить плеер" title="Перезагрузить плеер" onClick={() => setRetry((value) => value + 1)}><Icon name="RefreshCwIcon" /></button>}
+    {!advertising && (ready || mediaError) && <button type="button" className="icon-button" aria-label="Перезагрузить плеер" title="Перезагрузить плеер" onClick={() => {
+      setFrameSource(playback?.source ?? room.source);
+      setRetry((value) => value + 1);
+    }}><Icon name="RefreshCwIcon" /></button>}
     <button type="button" className="icon-button player-sidebar-toggle" aria-pressed={showSidebar} aria-label={showSidebar ? "Скрыть чат" : "Показать чат"} title={showSidebar ? "Скрыть чат" : "Показать чат"} onClick={() => setShowSidebar((visible) => !visible)}><Icon name="MessageIcon" /></button>
   </>;
 
@@ -381,6 +434,7 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
           <div className="room-embed-notices">
             {roomNotices}
             {mediaError && <p className="room-notice" role="alert">Управление через площадку недоступно. Перезагрузите плеер, чтобы восстановить синхронизацию.</p>}
+            {!mediaError && advertising && <p className="room-notice" role="status">Пропускайте рекламу кнопкой в плеере, когда она становится доступна.</p>}
             {!mediaError && needActivation && !advertising && <p className="room-notice" role="status">Нажмите Play в плеере, чтобы присоединиться к просмотру.</p>}
           </div>
           <div className="room-embed-tools">{playerTools}</div>
@@ -391,7 +445,9 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
           <button type="button" className="icon-button invite-button" aria-label={copied ? "Ссылка скопирована" : "Пригласить"} title={copied ? "Ссылка скопирована" : "Пригласить"} onClick={copyInvite}><Icon name={copied ? "CheckIcon" : "PlusIcon"} size={21} /></button>
           <span className="visually-hidden" role="status">{copied && "Ссылка скопирована"}</span>
           <div className="room-attendee-list" aria-label="Участники онлайн">
-            {people.map((person) => <button type="button" className="icon-button room-attendee" key={person.id} aria-label={person.name} title={person.name} onClick={() => setTab("people")}>{person.name[0]?.toUpperCase()}</button>)}
+            {people.map((person) => <button type="button" className="icon-button room-attendee" key={person.id} aria-label={`${person.name}, ${viewingLabel(person)}`} title={person.name} onClick={() => setTab("people")}>
+              <span>{person.name[0]?.toUpperCase()}</span><span className="room-attendee-time">{viewingLabel(person)}</span>
+            </button>)}
           </div>
         </div>
         {showInvite && <div className="invite-fallback">
@@ -417,7 +473,7 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
           </form>
         </> : <div className="participants">
           <p className="room-source">{providers[provider]} · {owner ? "Вы ведущий" : "Видео управляет ведущий"}</p>
-          {people.map((person) => <div className="participant" key={person.id}><span className="avatar">{person.name[0]?.toUpperCase()}</span><strong>{person.name}</strong>{person.id === room.ownerId && <span className="role-label">Ведущий</span>}</div>)}
+          {people.map((person) => <div className="participant" key={person.id}><span className="avatar">{person.name[0]?.toUpperCase()}</span><span className="role-label room-attendee-time">{viewingLabel(person)}</span><strong>{person.name}</strong>{person.id === room.ownerId && <span className="role-label">Ведущий</span>}</div>)}
         </div>}
       </aside>}
     </div>

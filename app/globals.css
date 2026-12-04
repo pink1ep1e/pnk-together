@@ -147,6 +147,9 @@ h1, h2, h3, p { margin: 0; }
 .media-results button { display: grid; width: 100%; min-height: 44px; padding: 7px 10px; text-align: left; border: 0; border-radius: 10px; background: transparent; color: var(--text); overflow-wrap: anywhere; }
 .media-results button:hover, .media-results button:focus-visible { background: #294d89; }
 .media-results small { color: #bcd5ff; }
+.media-catalogs { display: flex; flex-wrap: wrap; gap: 5px; padding: 0 8px 7px; }
+.media-catalogs button { display: inline-flex; width: auto; min-height: 34px; padding: 5px 9px; border-radius: 9px; background: var(--field); color: var(--muted); font-size: 13px; }
+.media-catalogs button[aria-pressed="true"], .media-catalogs button:hover { background: #294d89; color: var(--text); }
 
 .room-layout { display: flex; flex: 1; padding: 10px 12px 12px; }
 .room-grid { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(270px, 25vw, 465px); gap: clamp(12px, 1.5vw, 28px); }
@@ -190,8 +193,9 @@ h1, h2, h3, p { margin: 0; }
 .room-attendees, .room-attendee-list { display: flex; gap: 8px; min-width: 0; align-items: center; }
 .room-attendee-list { overflow: auto; padding: 3px; margin: -3px; }
 .room-attendees .icon-button { min-width: clamp(46px, 4vw, 66px); min-height: clamp(46px, 4vw, 66px); flex-shrink: 0; font-size: 20px; }
-.room-attendee { background: #244478; color: #e8f0ff; }
+.room-attendee { flex-direction: column; gap: 1px; line-height: 1.05; background: #244478; color: #e8f0ff; }
 .room-attendee:hover { background: #32568f; }
+.room-attendee-time { font-size: 11px; font-variant-numeric: tabular-nums; }
 .invite-fallback { display: flex; align-items: center; gap: 6px; }
 .invite-fallback input, .chat-compose input { background: var(--surface); border: 0; }
 .room-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 20px; background: var(--surface); }

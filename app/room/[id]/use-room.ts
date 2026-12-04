@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
-import type { ChatMessage, Person, PlaybackCommand, RoomPlayback, Snapshot } from "@/lib/room";
+import type { ChatMessage, EpisodeCommand, PlaybackCommand, RoomPerson, RoomPlayback, Snapshot, WatchPosition, WatchSample } from "@/lib/room";
 
 function mergeMessages(existing: ChatMessage[], incoming: ChatMessage[]) {
   return [...new Map([...existing, ...incoming].map((item) => [item.id, item])).values()]
@@ -14,7 +14,7 @@ export function useRoom(roomId: string) {
   const clock = useRef(0);
   const [epoch, setEpoch] = useState(0);
   const [playback, setPlayback] = useState<RoomPlayback | null>(null);
-  const [people, setPeople] = useState<Person[]>([]);
+  const [people, setPeople] = useState<RoomPerson[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [status, setStatus] = useState<"connecting" | "online" | "offline" | "expired">("connecting");
   const [error, setError] = useState("");
@@ -66,6 +66,10 @@ export function useRoom(roomId: string) {
     socket.on("session:expired", () => setStatus("expired"));
     socket.on("room:playback", apply);
     socket.on("room:people", setPeople);
+    socket.on("room:position", (id: string, watching: WatchPosition) => {
+      setPeople((members) => members.map((person) => person.id === id && (person.watching?.updatedAt ?? 0) <= watching.updatedAt
+        ? { ...person, watching } : person));
+    });
     socket.on("room:message", (item: ChatMessage) => setMessages((old) => mergeMessages(old, [item])));
     const timer = window.setInterval(() => { if (socket.connected) void ping(); }, 25000);
     return () => {
@@ -77,7 +81,7 @@ export function useRoom(roomId: string) {
     };
   }, [roomId, apply]);
 
-  const send = useCallback(async (event: string, input: PlaybackCommand | string) => {
+  const send = useCallback(async (event: string, input: PlaybackCommand | EpisodeCommand | string) => {
     const socket = conn.current;
     if (!socket?.connected) {
       setError("Нет подключения к комнате. Попробуйте ещё раз.");
@@ -99,5 +103,9 @@ export function useRoom(roomId: string) {
     }
   }, [apply]);
 
-  return { playback, people, messages, status, error, send, clock, epoch };
+  const sharePosition = useCallback((sample: WatchSample) => {
+    conn.current?.volatile.emit("room:position", sample);
+  }, []);
+
+  return { playback, people, messages, status, error, send, sharePosition, clock, epoch };
 }

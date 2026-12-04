@@ -1,9 +1,11 @@
 import type { Source } from "./media";
+import { parseSource } from "./media-source.mjs";
 
 type VideoState = { time?: number; duration?: number };
 type EmbeddedPlayer = {
   playVideo(): void; pauseVideo(): void; seekTo(time: number, allowSeekAhead: boolean): void;
   getCurrentTime(): number; getDuration(): number; setVolume(volume: number): void;
+  getVideoUrl(): string;
 };
 type VKPlayer = {
   play(): void; pause(): void; seek(time: number): void; setVolume(volume: number): void;
@@ -23,6 +25,7 @@ export type Player = {
   time(): number;
   duration(): number;
   volume(value: number): void;
+  source?(): Source | null;
 };
 
 type ContentState = "playing" | "paused";
@@ -98,6 +101,7 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
   let cleanup: (() => void) | undefined;
 
   if (source.provider === "rutube") {
+    let activeSource = source;
     let time = 0;
     let duration = 0;
     let advertising = false;
@@ -110,11 +114,21 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
       pause: () => send("player:pause"),
       seek: (value) => send("player:setCurrentTime", { time: value }),
       time: () => time, duration: () => duration, volume: (volume) => send("player:setVolume", { volume }),
+      source: () => activeSource,
     };
     function receive(event: MessageEvent) {
       if (event.origin !== url.origin || event.source !== iframe.contentWindow) return;
       try {
         const { type, data } = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
+        if (type === "player:init" || type === "player:ready" || type === "player:playStart"
+          || type === "player:playOptionsLoaded" || type === "player:playOptionLoaded") {
+          const id = data?.videoId ?? data?.video_id;
+          if (typeof id === "string" && /^[a-f0-9]{32}$/i.test(id) && new URL(activeSource.url).pathname.split("/").at(-1) !== id) {
+            activeSource = { provider: "rutube", url: `https://rutube.ru/play/embed/${id}` };
+            time = 0;
+            duration = 0;
+          }
+        }
         if (type === "player:ready") events.ready(player);
         if (type === "player:currentTime" && Number.isFinite(data?.time)) time = data.time;
         if (type === "player:durationChange" && Number.isFinite(data?.duration)) duration = data.duration;
@@ -149,6 +163,56 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
     }
     window.addEventListener("message", receive);
     cleanup = () => window.removeEventListener("message", receive);
+  } else if (source.provider === "kodik") {
+    let activeSource = source;
+    let time = 0;
+    let duration = 0;
+    let ready = false;
+    const send = (method: string, args = {}) => {
+      iframe.contentWindow?.postMessage({ key: "kodik_player_api", value: { method, ...args } }, url.origin);
+    };
+    const player: Player = {
+      play: () => send("play"), pause: () => send("pause"),
+      seek: (seconds) => send("seek", { seconds }), time: () => time, duration: () => duration,
+      volume: (volume) => send("volume", { volume }), source: () => activeSource,
+    };
+    function markReady() {
+      if (ready) return;
+      ready = true;
+      events.ready(player);
+    }
+    function receive(event: MessageEvent) {
+      if (event.origin !== url.origin || event.source !== iframe.contentWindow) return;
+      const { key, value } = event.data ?? {};
+      if (typeof key !== "string" || !key.startsWith("kodik_player_")) return;
+      markReady();
+      if (key === "kodik_player_current_episode" && url.pathname.startsWith("/serial/")) {
+        const selected = new URL(activeSource.url);
+        for (const name of ["season", "episode"]) {
+          if (Number.isInteger(value?.[name]) && value[name] > 0) selected.searchParams.set(name, String(value[name]));
+        }
+        const next = parseSource(selected.href);
+        if (next && next.url !== activeSource.url) {
+          activeSource = next;
+          time = 0;
+          duration = 0;
+        }
+      }
+      if (key === "kodik_player_duration_update" && Number.isFinite(value)) duration = value;
+      if (["kodik_player_time", "kodik_player_time_update", "kodik_player_seek"].includes(key) && Number.isFinite(value)) time = value;
+      if (key === "kodik_player_play" || key === "kodik_player_video_started") events.status("playing");
+      if (key === "kodik_player_pause") events.status("paused");
+      if (key === "kodik_player_video_ended") events.status("ended");
+      if (key === "kodik_player_advert_ended") events.status("ad-ended");
+    }
+    iframe.addEventListener("load", markReady);
+    window.addEventListener("message", receive);
+    const timer = window.setInterval(() => send("get_time"), 1000);
+    cleanup = () => {
+      iframe.removeEventListener("load", markReady);
+      window.clearInterval(timer);
+      window.removeEventListener("message", receive);
+    };
   } else if (source.provider === "youtube") {
     url.searchParams.set("enablejsapi", "1");
     url.searchParams.set("origin", window.location.origin);
@@ -160,6 +224,7 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
           play: () => target.playVideo(), pause: () => target.pauseVideo(),
           seek: (time) => target.seekTo(time, true), time: () => target.getCurrentTime(),
           duration: () => target.getDuration(), volume: (value) => target.setVolume(value * 100),
+          source: () => parseSource(target.getVideoUrl() || ""),
         }),
         onStateChange: ({ data }: { data: number }) => {
           if (data === 0) events.status("ended");

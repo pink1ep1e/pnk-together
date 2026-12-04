@@ -11,6 +11,7 @@ function expectRUTUBEToWaitForContent(playThroughApi) {
     contentWindow: { postMessage: (message) => sent.push(JSON.parse(message).type) },
     remove() {},
   };
+  let adapter;
   globalThis.window = browser;
   globalThis.document = { createElement: () => frame };
 
@@ -21,7 +22,7 @@ function expectRUTUBEToWaitForContent(playThroughApi) {
   }
 
   const detach = attachPlayer({ provider: "rutube", url: `${origin}/play/embed/video` }, { append() {} }, {
-    ready(player) { if (playThroughApi) player.play(); },
+    ready(player) { adapter = player; if (playThroughApi) player.play(); },
     status(state, details) { states.push([state, details]); },
     blocked() {},
     error() {},
@@ -47,6 +48,11 @@ function expectRUTUBEToWaitForContent(playThroughApi) {
     assert.deepEqual(states[2], ["ad-ended", { contentState: "playing" }]);
     receive("player:changeState", { state: "pause" });
     assert.deepEqual(states[3], ["paused", undefined]);
+    receive("player:currentTime", { time: 23 });
+    const episode = "0123456789abcdef0123456789abcdef";
+    receive("player:init", { videoId: episode });
+    assert.deepEqual(adapter.source(), { provider: "rutube", url: `${origin}/play/embed/${episode}` });
+    assert.equal(adapter.time(), 0);
   } finally {
     detach();
     delete globalThis.window;

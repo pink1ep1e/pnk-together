@@ -13,10 +13,21 @@ function message(row) {
   return { id: row.id, text: row.text, createdAt: row.createdAt.toISOString(), author: row.author };
 }
 
+function validPosition(position) {
+  return Number.isFinite(position) && position >= 0 && position <= 604800;
+}
+
 export function bindRooms(io) {
   async function people(roomId) {
     const clients = await io.in(roomId).fetchSockets();
-    return [...new Map(clients.map(({ data }) => [data.user.id, data.user])).values()];
+    const members = new Map();
+    for (const { data: { user, watching } } of clients) {
+      const current = members.get(user.id);
+      if (!current || (watching?.updatedAt ?? 0) > (current.watching?.updatedAt ?? 0)) {
+        members.set(user.id, { ...user, watching });
+      }
+    }
+    return [...members.values()];
   }
 
   io.use(async (socket, next) => {
@@ -42,6 +53,7 @@ export function bindRooms(io) {
     const channel = io.to(roomId);
     socket.join(roomId);
     let lastMessage = 0;
+    let lastPosition = 0;
 
     async function active() {
       if (await getSession(token)) return socket.connected;
@@ -82,6 +94,16 @@ export function bindRooms(io) {
     });
 
     handle("room:clock", () => ({ now: Date.now() }));
+    socket.on("room:position", (input) => {
+      const now = Date.now();
+      if (now - lastPosition < 700 || typeof input?.sourceUrl !== "string" || input.sourceUrl.length > 2048
+        || !validPosition(input.position) || typeof input.advertising !== "boolean") return;
+      lastPosition = now;
+      const watching = { sourceUrl: input.sourceUrl, position: input.position, advertising: input.advertising, updatedAt: now };
+      socket.data.watching = watching;
+      channel.volatile.emit("room:position", user.id, watching);
+    });
+
     handle("room:source", async (input) => {
       if (!owner) return { error: "Видео управляет ведущий." };
       const source = typeof input === "string" ? parseSource(input.trim()) : null;
@@ -95,11 +117,25 @@ export function bindRooms(io) {
       return { playback: next };
     });
 
+    handle("room:episode", async (input) => {
+      if (!owner) return { error: "Видео управляет ведущий." };
+      const source = typeof input?.url === "string" ? parseSource(input.url) : null;
+      if (!source || typeof input.previous !== "string" || !validPosition(input.position)
+        || typeof input.playing !== "boolean") return { error: "Не удалось сохранить выбранную серию." };
+      const current = await db.room.findUniqueOrThrow({ where: { id: roomId } });
+      if (source.provider === "file" || source.provider !== current.source.provider
+        || input.previous !== current.source.url || source.url === current.source.url) return { playback: playback(current) };
+      const data = { source, playing: input.playing, position: input.position, changedAt: new Date(), version: { increment: 1 } };
+      const result = await db.room.updateMany({ where: { id: roomId, source: { equals: current.source } }, data });
+      const latest = playback(await db.room.findUniqueOrThrow({ where: { id: roomId } }));
+      if (result.count) channel.emit("room:playback", latest);
+      return { playback: latest };
+    });
+
     handle("room:playback", async (input) => {
       if (!owner) return { error: "Видео управляет ведущий." };
       if (!input || !["play", "pause", "seek", "ended"].includes(input.kind)
-        || !Number.isInteger(input.version) || !Number.isFinite(input.position)
-        || input.position < 0 || input.position > 604800) return { error: "Неверная команда плеера." };
+        || !Number.isInteger(input.version) || !validPosition(input.position)) return { error: "Неверная команда плеера." };
       const current = await db.room.findUniqueOrThrow({ where: { id: roomId } });
       if (input.version !== current.version) return { playback: playback(current) };
       const data = {

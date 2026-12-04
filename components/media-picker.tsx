@@ -21,6 +21,7 @@ type SearchResponse = {
 export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
   const [value, setValue] = useState("");
   const [search, setSearch] = useState<SearchResponse | null>(null);
+  const [catalog, setCatalog] = useState<Source["provider"] | "all">("all");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -28,6 +29,7 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
   const request = useRef<AbortController | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const direct = parseSource(value.trim());
+  const catalogChoices = [...new Set(search?.results.map(({ source }) => source.provider))];
   useEffect(() => () => request.current?.abort(), []);
 
   async function pick(url: string, label: string, title?: string) {
@@ -48,10 +50,11 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
     if (!query || disabled || busy || saving || selected.current) return;
     if (direct) return pick(direct.url, query);
     if (/^(?:[a-z][a-z\d+.-]*:\/\/|www\.)/i.test(query)) {
-      setError("Вставьте HTTPS-ссылку на YouTube, VK Видео, RUTUBE, MP4 или WebM.");
+      setError("Вставьте HTTPS-ссылку на YouTube, VK Видео, RUTUBE, Kodik, MP4 или WebM.");
       return;
     }
     setSearch(null);
+    setCatalog("all");
     setError("");
     setBusy(true);
     const controller = new AbortController();
@@ -110,8 +113,12 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
         {search.results.length ? "Результаты" : "Ничего не найдено"} · {search.catalogs.filter((site) => !search.unavailable.includes(site)).map((site) => providers[site]).join(", ")}
       </p>
       {!!search.unavailable.length && <p className="media-picker-status">{search.unavailable.map((site) => providers[site]).join(", ")} временно недоступен.</p>}
+      {catalogChoices.length > 1 && <div className="media-catalogs" aria-label="Плееры">
+        <button type="button" aria-pressed={catalog === "all"} onClick={() => setCatalog("all")}>Все</button>
+        {catalogChoices.map((site) => <button key={site} type="button" aria-pressed={catalog === site} onClick={() => setCatalog(site)}>{providers[site]}</button>)}
+      </div>}
       <ul aria-label="Найденные видео">
-        {search.results.map(({ source, title, duration }) => <li key={source.url}>
+        {search.results.filter(({ source }) => catalog === "all" || source.provider === catalog).map(({ source, title, duration }) => <li key={source.url}>
           <button type="button" onClick={() => void pick(source.url, title, title)} disabled={disabled || saving}>
             <span>{title}</span>
             <small>{providers[source.provider]}{typeof duration === "number" && duration >= 60 ? ` · ${Math.floor(duration / 60)} мин` : ""}</small>

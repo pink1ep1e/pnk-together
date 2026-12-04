@@ -46,6 +46,30 @@ async function vk(query: string, token: string) {
     .map((item) => ({ url: `https://vkvideo.ru/video${item.owner_id}_${item.id}`, title: item.title, duration: item.duration }));
 }
 
+async function kodik(query: string) {
+  const token = process.env.KODIK_API_TOKEN;
+  if (token) {
+    try {
+      const url = new URL("https://kodik-api.com/search");
+      const { results } = await request<{ results: { link: string; title: string; translation?: { title?: string } }[] }>(url, {
+        method: "POST",
+        body: new URLSearchParams({ token, title: query, limit: String(limit) }),
+      });
+      if (results.length) return results.map(({ link, title, translation }) => ({
+        url: link.startsWith("//") ? `https:${link}` : link,
+        title: translation?.title ? `${title} · ${translation.title}` : title,
+      }));
+    } catch { /* The public anime index is still available when the catalog API is down. */ }
+  }
+  const url = new URL("https://shikimori.io/api/animes");
+  url.search = new URLSearchParams({ search: query, limit: String(limit) }).toString();
+  const items = await request<{ id: number; russian: string; name: string }[]>(url, { headers: { Accept: "application/json" } });
+  return items.filter(({ id }) => Number.isSafeInteger(id) && id > 0).map(({ id, russian, name }) => ({
+    url: `https://kodikplayer.com/find-player?shikimoriID=${id}&types=anime-serial,anime`,
+    title: russian || name,
+  }));
+}
+
 export async function GET(req: Request) {
   if (!await currentUser()) return Response.json({ error: "Войдите через PNK ID." }, { status: 401 });
   const query = new URL(req.url).searchParams.get("q")?.trim() ?? "";
@@ -53,7 +77,10 @@ export async function GET(req: Request) {
     return Response.json({ error: "Введите название от 2 до 120 символов." }, { status: 400 });
   }
 
-  const catalogs: Catalog[] = [{ provider: "rutube", load: () => rutube(query) }];
+  const catalogs: Catalog[] = [
+    { provider: "rutube", load: () => rutube(query) },
+    { provider: "kodik", load: () => kodik(query) },
+  ];
   const { YOUTUBE_DATA_API_KEY, VK_VIDEO_SEARCH_TOKEN } = process.env;
   if (YOUTUBE_DATA_API_KEY) catalogs.push({ provider: "youtube", load: () => youtube(query, YOUTUBE_DATA_API_KEY) });
   if (VK_VIDEO_SEARCH_TOKEN) catalogs.push({ provider: "vk", load: () => vk(query, VK_VIDEO_SEARCH_TOKEN) });

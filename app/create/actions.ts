@@ -11,7 +11,7 @@ export async function createRoom(_: string, form: FormData) {
   const user = await currentUser();
   if (!user) redirect(loginHref("/create"));
   const source = parseSource(String(form.get("source") ?? "").trim());
-  if (!source) return "Вставьте HTTPS-ссылку на YouTube, VK Видео, RUTUBE или прямую ссылку на MP4 или WebM.";
+  if (!source) return "Выберите видео из поиска или вставьте ссылку на поддерживаемый плеер, MP4 или WebM.";
   const title = Array.from(String(form.get("title") ?? "").trim()).slice(0, 80).join("");
   const id = randomBytes(18).toString("base64url");
   await db.room.create({ data: { id, title: title || "Комната просмотра", source, ownerId: user.id } });
