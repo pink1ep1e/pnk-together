@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
-import type { ChatMessage, Person, Playback, PlaybackCommand, Snapshot } from "@/lib/room";
+import type { ChatMessage, Person, PlaybackCommand, RoomPlayback, Snapshot } from "@/lib/room";
 
 function mergeMessages(existing: ChatMessage[], incoming: ChatMessage[]) {
   return [...new Map([...existing, ...incoming].map((item) => [item.id, item])).values()]
@@ -13,13 +13,13 @@ export function useRoom(roomId: string) {
   const conn = useRef<Socket | null>(null);
   const clock = useRef(0);
   const [epoch, setEpoch] = useState(0);
-  const [playback, setPlayback] = useState<Playback | null>(null);
+  const [playback, setPlayback] = useState<RoomPlayback | null>(null);
   const [people, setPeople] = useState<Person[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [status, setStatus] = useState<"connecting" | "online" | "offline" | "expired">("connecting");
   const [error, setError] = useState("");
 
-  const apply = useCallback((update: Playback) => {
+  const apply = useCallback((update: RoomPlayback) => {
     setPlayback((old) => !old || update.version > old.version ? update : old);
   }, []);
 
@@ -85,7 +85,7 @@ export function useRoom(roomId: string) {
     }
     try {
       const result = await socket.timeout(5000).emitWithAck(event, input) as
-        { error?: string; playback?: Playback; message?: ChatMessage };
+        { error?: string; playback?: RoomPlayback; message?: ChatMessage };
       setError(result.error || "");
       if (result.playback) apply(result.playback);
       if (result.message) {

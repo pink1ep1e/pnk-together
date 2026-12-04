@@ -1,10 +1,11 @@
 import { db } from "../lib/db.mjs";
+import { parseSource } from "../lib/media-source.mjs";
 import { getSession, sessionCookie } from "../lib/session.mjs";
 
 function playback(room) {
   return {
     playing: room.playing, position: room.position, version: room.version,
-    changedAt: room.changedAt.getTime(),
+    changedAt: room.changedAt.getTime(), source: room.source,
   };
 }
 
@@ -81,6 +82,19 @@ export function bindRooms(io) {
     });
 
     handle("room:clock", () => ({ now: Date.now() }));
+    handle("room:source", async (input) => {
+      if (!owner) return { error: "Видео управляет ведущий." };
+      const source = typeof input === "string" ? parseSource(input.trim()) : null;
+      if (!source) return { error: "Ссылка на это видео не поддерживается." };
+      const room = await db.room.update({
+        where: { id: roomId },
+        data: { source, playing: false, position: 0, changedAt: new Date(), version: { increment: 1 } },
+      });
+      const next = playback(room);
+      channel.emit("room:playback", next);
+      return { playback: next };
+    });
+
     handle("room:playback", async (input) => {
       if (!owner) return { error: "Видео управляет ведущий." };
       if (!input || !["play", "pause", "seek", "ended"].includes(input.kind)
@@ -99,7 +113,7 @@ export function bindRooms(io) {
         const latest = await db.room.findUniqueOrThrow({ where: { id: roomId } });
         return { playback: playback(latest) };
       }
-      const next = playback(data);
+      const next = playback({ ...data, source: current.source });
       channel.emit("room:playback", next);
       return { playback: next };
     });

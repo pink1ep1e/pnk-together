@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Icon } from "@/components/icon";
+import { Header } from "@/components/header";
+import { MediaPicker } from "@/components/media-picker";
 import { loginHref } from "@/lib/config";
 import { providers } from "@/lib/media";
 import { attachPlayer, type Player } from "@/lib/player";
@@ -20,7 +22,8 @@ const chatTime = new Intl.DateTimeFormat("ru", { hour: "2-digit", minute: "2-dig
 export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
   const { playback, messages, people, status, error, send, clock, epoch } = useRoom(room.id);
   const owner = room.ownerId === user.id;
-  const isRutube = room.source.provider === "rutube";
+  const { provider, url } = playback?.source ?? room.source;
+  const isRutube = provider === "rutube";
   const mount = useRef<HTMLDivElement>(null);
   const fullscreen = useRef<HTMLDivElement>(null);
   const chatLog = useRef<HTMLDivElement>(null);
@@ -99,12 +102,16 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
     setBlocked(false);
     setMediaError(false);
     setAdvertising(false);
+    setPosition(0);
+    setDuration(0);
+    setSeeking(null);
+    seekValue.current = null;
     mode.current = "paused";
     contentStarted.current = false;
     catchUpPending.current = false;
     adStart.current = null;
     const timer = window.setTimeout(() => setMediaError(true), 17000);
-    const cleanup = attachPlayer(room.source, node, {
+    const cleanup = attachPlayer({ provider, url }, node, {
       ready(value) {
         if (!active) return;
         clearTimeout(timer);
@@ -136,7 +143,7 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
       error() { if (active) { clearTimeout(timer); setMediaError(true); } },
     });
     return () => { active = false; clearTimeout(timer); player.current = null; cleanup(); };
-  }, [room.source, isRutube, retry]);
+  }, [provider, url, isRutube, retry]);
 
   const playLocal = useCallback((adapter: Player) => {
     const handleError = (reason: unknown) => {
@@ -284,11 +291,13 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
   const canControl = ready && online && !!playback && !mediaError;
   const showPlay = ready && !mediaError && !advertising && (needActivation || (owner && canControl && !playing));
 
-  return <main className="room-layout" id="main">
+  return <div className="room-shell">
+    <Header user={user} roomTitle={room.title} roomTools={owner && <MediaPicker id="room-media" disabled={!online} onSelect={(value) => send("room:source", value)} />} />
+    <main className="room-layout" id="main">
     <div className={`room-grid${showSidebar ? "" : " room-grid-expanded"}`}>
       <div className="room-video">
         <div className="player" ref={fullscreen}>
-          <div className="player-mount" ref={mount} />
+          <div className={`player-mount${advertising ? " player-mount-ad" : ""}`} ref={mount} />
           {(!ready || mediaError) && <div className="player-placeholder">
             <Icon name="Play" size={30} />
             <p>{mediaError ? "Видео не удалось загрузить" : "Загружаем видео…"}</p>
@@ -363,10 +372,11 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
             <button type="submit" className="button primary" disabled={!draft.trim() || !online || sending}><Icon name="SendIcon" /> Отправить</button>
           </form>
         </> : <div className="participants">
-          <p className="room-source">{providers[room.source.provider]} · {owner ? "Вы ведущий" : "Видео управляет ведущий"}</p>
+          <p className="room-source">{providers[provider]} · {owner ? "Вы ведущий" : "Видео управляет ведущий"}</p>
           {people.map((person) => <div className="participant" key={person.id}><span className="avatar">{person.name[0]?.toUpperCase()}</span><strong>{person.name}</strong>{person.id === room.ownerId && <span className="role-label">Ведущий</span>}</div>)}
         </div>}
       </aside>}
     </div>
-  </main>;
+    </main>
+  </div>;
 }
