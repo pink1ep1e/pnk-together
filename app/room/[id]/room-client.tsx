@@ -40,6 +40,7 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
   const [offerLocalStart, setOfferLocalStart] = useState(false);
   const [advertisingBreaks, setAdvertisingBreaks] = useState(0);
   const [advertising, setAdvertising] = useState(false);
+  const [startedVkUrl, setStartedVkUrl] = useState("");
   const [mediaError, setMediaError] = useState(false);
   const [retry, setRetry] = useState(0);
   const [position, setPosition] = useState(0);
@@ -102,6 +103,7 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
     setBlocked(false);
     setMediaError(false);
     setAdvertising(false);
+    setStartedVkUrl("");
     setPosition(0);
     setDuration(0);
     setSeeking(null);
@@ -126,6 +128,7 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
         const firstRutubePlayback = isRutube && value === "playing" && !contentStarted.current;
         mode.current = adEnded ? ad?.contentState ?? "paused" : value;
         setAdvertising(value === "advertising");
+        if (provider === "vk" && value === "playing") setStartedVkUrl(url);
         if (value === "advertising" || adEnded) adChanged.current(value, ad?.preroll);
         if (adEnded || value === "playing") {
           contentStarted.current = true;
@@ -290,6 +293,7 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
   const seekTime = Math.min(displayTime, duration || 1);
   const canControl = ready && online && !!playback && !mediaError;
   const showPlay = ready && !mediaError && !advertising && (needActivation || (owner && canControl && !playing));
+  const vkPreview = provider === "vk" && startedVkUrl !== url && !advertising;
 
   return <div className="room-shell">
     <Header user={user} roomTitle={room.title} roomTools={owner && <MediaPicker id="room-media" disabled={!online} onSelect={(value) => send("room:source", value)} />} />
@@ -297,7 +301,7 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
     <div className={`room-grid${showSidebar ? "" : " room-grid-expanded"}`}>
       <div className="room-video">
         <div className="player" ref={fullscreen}>
-          <div className={`player-mount${advertising ? " player-mount-ad" : ""}`} ref={mount} />
+          <div className={`player-mount${advertising ? " player-mount-ad" : ""}${vkPreview ? " player-mount-vk-preview" : ""}`} ref={mount} inert={vkPreview} />
           {(!ready || mediaError) && <div className="player-placeholder">
             <Icon name="Play" size={30} />
             <p>{mediaError ? "Видео не удалось загрузить" : "Загружаем видео…"}</p>
@@ -307,8 +311,9 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
             {!advertising && ready && <button type="button" className="icon-button" aria-label="Перезагрузить плеер" title="Перезагрузить плеер" onClick={() => setRetry((value) => value + 1)}><Icon name="RefreshCwIcon" /></button>}
             <button type="button" className="icon-button player-sidebar-toggle" aria-pressed={showSidebar} aria-label={showSidebar ? "Скрыть чат" : "Показать чат"} title={showSidebar ? "Скрыть чат" : "Показать чат"} onClick={() => setShowSidebar((visible) => !visible)}><Icon name="MessageIcon" /></button>
           </div>
-          {showPlay && <button className="icon-button player-start" onClick={needActivation ? activate : toggle} aria-label={needActivation ? "Присоединиться к просмотру" : "Смотреть вместе"}>
-            <Icon name="Play" size={34} />
+          {showPlay && <button className={`icon-button player-start${vkPreview ? " player-start-vk-preview" : provider !== "file" ? " player-start-embed" : ""}`}
+            onClick={needActivation ? activate : toggle} aria-label={needActivation ? "Присоединиться к просмотру" : "Смотреть вместе"}>
+            {!vkPreview && <Icon name="Play" size={34} />}
           </button>}
           <div className="room-notices">
             {status !== "online" && <p className="room-notice" role="status">{status === "connecting" ? "Подключаемся к комнате…" :
@@ -325,8 +330,8 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
               onPointerCancel={() => { seekValue.current = null; setSeeking(null); }}
             />
             <div className="room-control-row">
-              {owner && <button className="icon-button" onClick={toggle} disabled={!canControl} aria-label={playing ? "Пауза для всех" : "Запустить видео"}>
-                <Icon name={playing ? "Pause" : "Play"} />
+              {owner && playing && <button className="icon-button" onClick={toggle} disabled={!canControl} aria-label="Пауза для всех">
+                <Icon name="Pause" />
               </button>}
               <button className="icon-button" aria-label={muted ? "Включить звук" : "Выключить звук"} disabled={!ready || mediaError} onClick={() => changeVolume(volume || 1, !muted)}>
                 <Icon name={muted || !volume ? "Muted" : "Volume"} />

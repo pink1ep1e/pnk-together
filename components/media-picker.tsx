@@ -7,7 +7,7 @@ import { Icon } from "./icon";
 type Props = {
   id: string;
   disabled?: boolean;
-  onSelect: (url: string) => boolean | Promise<boolean>;
+  onSelect: (url: string, title?: string) => boolean | Promise<boolean>;
   onEdit?: (value: string) => void;
 };
 
@@ -30,13 +30,13 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
   const direct = parseSource(value.trim());
   useEffect(() => () => request.current?.abort(), []);
 
-  async function pick(url: string, title: string) {
+  async function pick(url: string, label: string, title?: string) {
     setSaving(true);
     setError("");
     try {
-      if (await onSelect(url)) {
+      if (await onSelect(url, title)) {
         selected.current = url;
-        setValue(title);
+        setValue(label);
         setSearch(null);
         input.current?.focus();
       }
@@ -112,7 +112,7 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
       {!!search.unavailable.length && <p className="media-picker-status">{search.unavailable.map((site) => providers[site]).join(", ")} временно недоступен.</p>}
       <ul aria-label="Найденные видео">
         {search.results.map(({ source, title, duration }) => <li key={source.url}>
-          <button type="button" onClick={() => void pick(source.url, title)} disabled={disabled || saving}>
+          <button type="button" onClick={() => void pick(source.url, title, title)} disabled={disabled || saving}>
             <span>{title}</span>
             <small>{providers[source.provider]}{typeof duration === "number" && duration >= 60 ? ` · ${Math.floor(duration / 60)} мин` : ""}</small>
           </button>
