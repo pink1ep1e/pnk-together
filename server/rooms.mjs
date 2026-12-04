@@ -26,6 +26,8 @@ function validPosition(position) {
 }
 
 export function bindRooms(io) {
+  const checkpoints = new Map();
+
   async function pauseEmptyRoom(roomId) {
     if (io.sockets.adapter.rooms.get(roomId)?.size) return;
     const room = await db.room.findUnique({ where: { id: roomId } });
@@ -77,8 +79,6 @@ export function bindRooms(io) {
     socket.join(personalRoom);
     let lastMessage = 0;
     let lastPosition = 0;
-    let lastCheckpoint = 0;
-    let checkpoint = Promise.resolve();
 
     function expire() {
       socket.emit("room:expired");
@@ -102,7 +102,12 @@ export function bindRooms(io) {
       clearTimeout(expiry);
       clearInterval(sessionCheck);
       void broadcastPeople().catch(console.error);
-      void checkpoint.then(() => pauseEmptyRoom(roomId)).catch(console.error);
+      const last = checkpoints.get(roomId);
+      void (async () => {
+        await last?.work;
+        await pauseEmptyRoom(roomId);
+        if (!io.sockets.adapter.rooms.get(roomId)?.size && checkpoints.get(roomId) === last) checkpoints.delete(roomId);
+      })().catch(console.error);
     });
 
     function handle(event, work) {
@@ -155,17 +160,25 @@ export function bindRooms(io) {
       const watching = { sourceUrl: input.sourceUrl, position: input.position, advertising: input.advertising, updatedAt: now };
       socket.data.watching = watching;
       channel.volatile.emit("room:position", user.id, watching);
-      if (owner && input.playing === true && !input.advertising && Number.isInteger(input.version) && now - lastCheckpoint >= 2500) {
-        lastCheckpoint = now;
-        const sampledAt = new Date(now);
-        checkpoint = checkpoint.then(async () => {
-          if (!await getSession(token)) return;
-          await db.room.updateMany({
-            where: { id: roomId, version: input.version, playing: true, source: { path: ["url"], equals: input.sourceUrl }, changedAt: { lt: sampledAt } },
-            data: { position: input.position, changedAt: sampledAt },
-          });
-        }).catch(console.error);
-      }
+      const watchingContent = input.playing === true && !input.advertising && Number.isInteger(input.version);
+      socket.data.watchingContentAt = watchingContent ? now : 0;
+      const last = checkpoints.get(roomId);
+      if (!watchingContent || now - (last?.at ?? 0) < 2500) return;
+      if (!owner && [...(io.sockets.adapter.rooms.get(roomId) ?? [])].some((id) => {
+        const member = io.sockets.sockets.get(id)?.data;
+        return member?.owner && member.watchingContentAt > now - 4000;
+      })) return;
+
+      const sampledAt = new Date(now);
+      const work = (async () => {
+        await last?.work;
+        if (!await getSession(token)) return;
+        await db.room.updateMany({
+          where: { id: roomId, version: input.version, playing: true, source: { path: ["url"], equals: input.sourceUrl }, changedAt: { lt: sampledAt } },
+          data: { position: input.position, changedAt: sampledAt },
+        });
+      })().catch(console.error);
+      checkpoints.set(roomId, { at: now, work });
     });
 
     handle("room:source", async (input) => {
