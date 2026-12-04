@@ -8,13 +8,13 @@ import { Avatar } from "./avatar";
 type Props = {
   people: RoomPerson[];
   identityOrigin: string;
-  viewingLabel: (person: RoomPerson) => string;
+  viewingStatus: (person: RoomPerson) => { time: string; advertising: boolean };
   copied: boolean;
   onInvite: () => void;
   onOpenSettings: () => void;
 };
 
-export function RoomAttendees({ people, identityOrigin, viewingLabel, copied, onInvite, onOpenSettings }: Props) {
+export function RoomAttendees({ people, identityOrigin, viewingStatus, copied, onInvite, onOpenSettings }: Props) {
   const rail = useRef<HTMLDivElement>(null);
   const [slots, setSlots] = useState(3);
 
@@ -40,11 +40,12 @@ export function RoomAttendees({ people, identityOrigin, viewingLabel, copied, on
     <span className="visually-hidden" role="status">{copied && "Ссылка скопирована"}</span>
     <div ref={rail} className="room-attendee-list" aria-label="Участники онлайн">
       {people.slice(0, shown).map((person) => {
-        const time = viewingLabel(person);
+        const { time, advertising } = viewingStatus(person);
+        const label = `${person.name}, ${time}${advertising ? ", реклама" : ""}`;
         return <button type="button" className="room-attendee" key={person.id}
-          aria-label={`${person.name}, ${time}`} title={person.name} onClick={onOpenSettings}>
+          aria-label={label} title={label} onClick={onOpenSettings}>
           <Avatar person={person} identityOrigin={identityOrigin} />
-          <span className="room-attendee-time">{time}</span>
+          <span className="room-attendee-time" data-advertising={advertising}>{time}</span>
         </button>;
       })}
       {!!rest && <button type="button" className="room-attendee room-attendee-more"

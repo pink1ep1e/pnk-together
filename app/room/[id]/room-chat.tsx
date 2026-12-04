@@ -1,0 +1,125 @@
+"use client";
+
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Icon } from "@/components/icon";
+import type { ChatMessage, MessageCommand, MessagePreview } from "@/lib/room";
+
+const chatTime = new Intl.DateTimeFormat("ru", { hour: "2-digit", minute: "2-digit" });
+const emojis = ["😀", "😂", "🥹", "😍", "😎", "🤔", "😮", "😢", "😭", "😅", "🤯", "🙈", "👍", "👏", "🙌", "❤️", "🔥", "🍿"];
+const maxLength = 1000;
+
+function Quote({ message }: { message: MessagePreview }) {
+  return <div className="chat-quote"><strong>{message.author.name}</strong><span>{message.text}</span></div>;
+}
+
+export function RoomChat({ active, messages, userId, online, onSend }: {
+  active: boolean;
+  messages: ChatMessage[];
+  userId: string;
+  online: boolean;
+  onSend: (message: MessageCommand) => Promise<boolean>;
+}) {
+  const log = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const emojiPicker = useRef<HTMLDivElement>(null);
+  const emojiTrigger = useRef<HTMLButtonElement>(null);
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [reply, setReply] = useState<MessagePreview | null>(null);
+  const [showEmojis, setShowEmojis] = useState(false);
+
+  useEffect(() => {
+    if (active && log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [active, messages]);
+
+  useEffect(() => {
+    if (!showEmojis) return;
+    function dismiss(event: PointerEvent) {
+      if (event.target instanceof Node && !emojiPicker.current?.contains(event.target)) setShowEmojis(false);
+    }
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [showEmojis]);
+
+  function addEmoji(emoji: string) {
+    const field = input.current;
+    if (!field) return;
+    const { selectionStart, selectionEnd, value } = field;
+    const next = value.slice(0, selectionStart) + emoji + value.slice(selectionEnd);
+    if (next.length > maxLength) return;
+    setDraft(next);
+    setShowEmojis(false);
+    requestAnimationFrame(() => {
+      field.focus();
+      field.setSelectionRange(selectionStart + emoji.length, selectionStart + emoji.length);
+    });
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const text = draft.trim();
+    if (!text || !online || sending) return;
+    setSending(true);
+    try {
+      if (await onSend({ text, replyToId: reply?.id })) {
+        setDraft((current) => current === draft ? "" : current);
+        setReply((current) => current === reply ? null : current);
+      }
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return <div className="room-chat" hidden={!active}>
+    <div className="chat-log" ref={log} role="log" aria-label="Сообщения">
+      {!messages.length && <div className="chat-empty"><Icon name="MessageIcon" size={27} /><p>В чате пока тихо</p><span>Напишите первое сообщение.</span></div>}
+      {messages.map((item) => {
+        const own = item.author.id === userId;
+        return <div className={own ? "chat-message own-message" : "chat-message"} key={item.id}>
+          <div className="chat-bubble">
+            {!own && <span className="chat-name">{item.author.name}</span>}
+            {item.replyTo && <Quote message={item.replyTo} />}
+            <p>{item.text}</p>
+            <time dateTime={item.createdAt}>{chatTime.format(new Date(item.createdAt))}</time>
+          </div>
+          <button type="button" className="chat-reply" aria-label="Ответить на сообщение" title="Ответить" onClick={() => {
+            setReply(item);
+            input.current?.focus();
+          }}><Icon name="Reply" size={16} /></button>
+        </div>;
+      })}
+    </div>
+    <form className="chat-compose" onSubmit={submit}>
+      {reply && <div className="chat-reply-preview">
+        <Quote message={reply} />
+        <button type="button" className="chat-tool" aria-label="Отменить ответ" onClick={() => {
+          setReply(null);
+          input.current?.focus();
+        }}><Icon name="XIcon" size={16} /></button>
+      </div>}
+      <textarea ref={input} rows={1} aria-label="Сообщение" placeholder="Написать сообщение…" maxLength={maxLength}
+        value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          event.currentTarget.form?.requestSubmit();
+        }} />
+      <div className="chat-compose-actions">
+        <div className="chat-emoji-picker" ref={emojiPicker} onKeyDown={(event) => {
+          if (event.key === "Escape" && showEmojis) {
+            setShowEmojis(false);
+            emojiTrigger.current?.focus();
+          }
+        }}>
+          <button ref={emojiTrigger} type="button" className="chat-tool" aria-label="Эмодзи" aria-expanded={showEmojis}
+            onClick={() => setShowEmojis((open) => !open)}><Icon name="Smile" size={20} /></button>
+          {showEmojis && <div className="chat-emojis" role="group" aria-label="Выбрать эмодзи">
+            {emojis.map((emoji) => <button key={emoji} type="button" onClick={() => addEmoji(emoji)}>{emoji}</button>)}
+          </div>}
+        </div>
+        <button type="submit" className="chat-send" aria-label="Отправить" title="Отправить" disabled={!draft.trim() || !online || sending}>
+          <Icon name="ArrowUpIcon" size={21} />
+        </button>
+      </div>
+    </form>
+  </div>;
+}

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { attachPlayer } from "../lib/player.ts";
 
-function expectRUTUBEToWaitForContent(playThroughApi) {
+function expectRUTUBEToWaitForContent(playThroughApi, resume = "state") {
   const origin = "https://rutube.ru";
   const browser = new EventTarget();
   const sent = [];
@@ -35,7 +35,7 @@ function expectRUTUBEToWaitForContent(playThroughApi) {
     receive("player:changeState", { state: "advert" });
     receive("player:adStart", { aformat: "preroll2" });
     receive("player:rollState", { state: "complete", type: "preroll2" });
-    receive("player:adEnd", { aformat: "preroll2" });
+    if (resume === "state") receive("player:adEnd", { aformat: "preroll2" });
     receive("player:changeState", { state: "buffering" });
 
     assert.deepEqual(sent, playThroughApi ? ["player:play"] : []);
@@ -44,8 +44,19 @@ function expectRUTUBEToWaitForContent(playThroughApi) {
       ["advertising", { preroll: true }],
     ]);
 
-    receive("player:changeState", { state: "playing" });
+    if (resume === "clock") {
+      receive("player:currentTime", { time: 23 });
+      assert.equal(adapter.time(), 0);
+      receive("player:currentTime", { time: 23 });
+      assert.equal(states.length, 2);
+      receive("player:currentTime", { time: 23.25 });
+      assert.equal(adapter.time(), 23.25);
+    } else {
+      receive("player:changeState", { state: "playing" });
+    }
     assert.deepEqual(states[2], ["ad-ended", { contentState: "playing" }]);
+    receive("player:adEnd", { aformat: "preroll2" });
+    assert.equal(states.length, 3);
     receive("player:changeState", { state: "pause" });
     assert.deepEqual(states[3], ["paused", undefined]);
     receive("player:currentTime", { time: 23 });
@@ -66,4 +77,8 @@ test("RUTUBE waits for content after consecutive ads even when adStart is missin
 
 test("RUTUBE detects preroll after Play inside the embed", () => {
   expectRUTUBEToWaitForContent(false);
+});
+
+test("RUTUBE recovers from missing ad completion events when the content clock resumes", () => {
+  expectRUTUBEToWaitForContent(false, "clock");
 });

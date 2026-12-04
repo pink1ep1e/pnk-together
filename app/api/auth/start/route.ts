@@ -9,15 +9,18 @@ export function GET(req: NextRequest) {
   const state = randomBytes(32).toString("base64url");
   const next = returnPath(req.nextUrl.searchParams.get("next"));
   const silent = req.nextUrl.searchParams.get("prompt") === "none";
+  const addAccount = !silent && req.nextUrl.searchParams.get("mode") === "add";
   if (silent && (!ssoEnabled || req.cookies.has(ssoGuardCookie))) {
     return NextResponse.redirect(new URL(next, appOrigin));
   }
-  const target = new URL(ssoEnabled ? "/v1/sso" : "/login", idOrigin);
+  const useSso = ssoEnabled && !addAccount;
+  const target = new URL(useSso ? "/v1/sso" : "/login", idOrigin);
   const continuation = new URL("/api/auth/continue", idOrigin);
   continuation.search = new URLSearchParams({ service: "together", redirect_uri: callbackUrl, state }).toString();
-  target.search = ssoEnabled ? continuation.search : new URLSearchParams({
+  target.search = useSso ? continuation.search : new URLSearchParams({
     service: "together", state, next: continuation.pathname + continuation.search,
   }).toString();
+  if (addAccount) target.searchParams.set("mode", "add");
   if (silent) target.searchParams.set("prompt", "none");
   const res = NextResponse.redirect(target);
   res.cookies.set(`together_oauth_${state}`, next, { ...cookieOptions, maxAge: 20 * 60 });

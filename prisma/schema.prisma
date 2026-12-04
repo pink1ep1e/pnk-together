@@ -48,6 +48,10 @@ model Message {
   author    User     @relation(fields: [authorId], references: [id])
   text      String
   createdAt DateTime @default(now())
+  replyToId String?
+  replyTo   Message? @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies   Message[] @relation("MessageReplies")
 
   @@index([roomId, createdAt])
+  @@index([replyToId])
 }

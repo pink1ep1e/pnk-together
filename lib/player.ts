@@ -106,7 +106,7 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
     let duration = 0;
     let advertising = false;
     let adPending = false;
-    let activeAd = false;
+    let adClock: number | undefined;
     let contentState: ContentState = "paused";
     const send = (type: string, data = {}) => iframe.contentWindow?.postMessage(JSON.stringify({ type, data }), url.origin);
     const player: Player = {
@@ -116,6 +116,15 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
       time: () => time, duration: () => duration, volume: (volume) => send("player:setVolume", { volume }),
       source: () => activeSource,
     };
+    function reportContent(state: ContentState) {
+      contentState = state;
+      const resumed = advertising || adPending;
+      advertising = false;
+      adPending = false;
+      adClock = undefined;
+      if (resumed) events.status("ad-ended", { contentState });
+      else events.status(contentState);
+    }
     function receive(event: MessageEvent) {
       if (event.origin !== url.origin || event.source !== iframe.contentWindow) return;
       try {
@@ -130,27 +139,37 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
           }
         }
         if (type === "player:ready") events.ready(player);
-        if (type === "player:currentTime" && Number.isFinite(data?.time)) time = data.time;
+        if (type === "player:currentTime" && Number.isFinite(data?.time) && data.time >= 0) {
+          if (!advertising && !adPending) time = data.time;
+          else {
+            // Some embeds resume the content clock without emitting adEnd or changeState.
+            const previous = adClock;
+            adClock = data.time;
+            if (previous !== undefined && data.time > previous) {
+              time = data.time;
+              reportContent("playing");
+            }
+          }
+        }
         if (type === "player:durationChange" && Number.isFinite(data?.duration)) duration = data.duration;
         const adStarted = type === "player:adStart" || (type === "player:rollState" && data?.state === "play");
         const adCompleted = type === "player:adEnd" || (type === "player:rollState" && data?.state === "complete");
-        if (adStarted || adCompleted) {
-          activeAd = adStarted;
+        if (adStarted || (adCompleted && (advertising || adPending))) {
+          adClock = undefined;
           if (!advertising) {
             events.status("advertising", { preroll: String(data?.aformat ?? data?.type ?? "").startsWith("preroll") });
           }
           advertising = true;
-        } else if (!activeAd && type === "player:changeState") {
-          if (data?.state === "advert" && !advertising && !adPending) {
+        } else if (type === "player:changeState") {
+          if (data?.state === "advert") {
+            adClock = undefined;
             // Some embeds report an advert state before, or without, adStart.
-            adPending = true;
-            events.status("ad-pending");
+            if (!advertising && !adPending) {
+              adPending = true;
+              events.status("ad-pending");
+            }
           } else if (data?.state === "playing" || data?.state === "pause" || data?.state === "paused") {
-            contentState = data.state === "playing" ? "playing" : "paused";
-            if (advertising || adPending) events.status("ad-ended", { contentState });
-            else events.status(contentState);
-            advertising = false;
-            adPending = false;
+            reportContent(data.state === "playing" ? "playing" : "paused");
           } else if (data?.state === "buffering") {
             if (!advertising && !adPending) events.status("buffering");
           } else if (data?.state === "seeked") {

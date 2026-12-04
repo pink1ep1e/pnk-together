@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
-import type { ChatMessage, EpisodeCommand, PlaybackCommand, RoomPerson, RoomPlayback, Snapshot, WatchPosition, WatchSample } from "@/lib/room";
+import type { ChatMessage, EpisodeCommand, MessageCommand, PlaybackCommand, RoomPerson, RoomPlayback, Snapshot, WatchPosition, WatchSample } from "@/lib/room";
 
 function mergeMessages(existing: ChatMessage[], incoming: ChatMessage[]) {
   return [...new Map([...existing, ...incoming].map((item) => [item.id, item])).values()]
@@ -81,7 +81,7 @@ export function useRoom(roomId: string) {
     };
   }, [roomId, apply]);
 
-  const send = useCallback(async (event: string, input: PlaybackCommand | EpisodeCommand | string) => {
+  const send = useCallback(async (event: string, input: PlaybackCommand | EpisodeCommand | MessageCommand | string) => {
     const socket = conn.current;
     if (!socket?.connected) {
       setError("Нет подключения к комнате. Попробуйте ещё раз.");

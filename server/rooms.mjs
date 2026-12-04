@@ -9,8 +9,14 @@ function playback(room) {
   };
 }
 
+const messageAuthor = { select: { id: true, name: true } };
+const replyPreview = { id: true, text: true, author: messageAuthor };
+
 function message(row) {
-  return { id: row.id, text: row.text, createdAt: row.createdAt.toISOString(), author: row.author };
+  const replyTo = row.replyTo && {
+    ...row.replyTo, text: row.replyTo.text.length > 180 ? row.replyTo.text.slice(0, 180) + "…" : row.replyTo.text,
+  };
+  return { id: row.id, text: row.text, createdAt: row.createdAt.toISOString(), author: row.author, replyTo };
 }
 
 function validPosition(position) {
@@ -87,7 +93,7 @@ export function bindRooms(io) {
       const [room, rows, online] = await Promise.all([
         db.room.findUniqueOrThrow({ where: { id: roomId } }),
         db.message.findMany({ where: { roomId }, take: 100, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-          include: { author: { select: { id: true, name: true } } } }),
+          include: { author: messageAuthor, replyTo: { select: replyPreview } } }),
         people(roomId),
       ]);
       return { playback: playback(room), messages: rows.reverse().map(message), people: online };
@@ -155,11 +161,20 @@ export function bindRooms(io) {
     });
 
     handle("room:message", async (input) => {
-      const text = typeof input === "string" ? input.trim() : "";
+      const value = typeof input === "string" ? input : input?.text;
+      const text = typeof value === "string" ? value.trim() : "";
+      const replyToId = input?.replyToId;
       if (!text || text.length > 1000) return { error: "Длина сообщения должна быть от 1 до 1000 символов." };
       if (Date.now() - lastMessage < 500) return { error: "Подождите перед отправкой сообщения." };
       lastMessage = Date.now();
-      const row = await db.message.create({ data: { text, roomId, authorId: user.id } });
+      if (replyToId !== undefined && (typeof replyToId !== "string" || !replyToId || replyToId.length > 100
+        || !await db.message.findFirst({ where: { id: replyToId, roomId }, select: { id: true } }))) {
+        return { error: "Сообщение для ответа недоступно." };
+      }
+      const row = await db.message.create({
+        data: { text, roomId, authorId: user.id, replyToId },
+        include: { replyTo: { select: replyPreview } },
+      });
       const item = message({ ...row, author: user });
       channel.emit("room:message", item);
       return { message: item };

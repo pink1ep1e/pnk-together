@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import type { Person } from "@/lib/room";
 import { Avatar } from "./avatar";
 import { Icon } from "./icon";
@@ -10,6 +11,8 @@ export function AccountMenu({ user, identityOrigin }: { user: Person; identityOr
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panelId = useId();
+  const pathname = usePathname();
+  const switchAccount = new URLSearchParams({ mode: "add", next: pathname });
 
   useEffect(() => {
     if (!open) return;
@@ -35,13 +38,22 @@ export function AccountMenu({ user, identityOrigin }: { user: Person; identityOr
       <Avatar person={user} identityOrigin={identityOrigin} />
       <span className="account-name">{user.name}</span>
     </button>
-    {open && <div id={panelId} className="account-panel">
+    {open && <><div className="account-backdrop" aria-hidden="true" onClick={() => setOpen(false)} />
+    <div id={panelId} className="account-panel" aria-label="Аккаунт PNK ID">
       <div className="account-profile">
         <Avatar person={user} identityOrigin={identityOrigin} />
         <div><strong>{user.name}</strong><span>PNK ID</span></div>
       </div>
-      <a className="account-action" href={new URL("/cabinet", identityOrigin).href}><Icon name="SettingsIcon" /> Управлять PNK ID</a>
-      <form action="/api/auth/logout" method="post"><button className="account-action"><Icon name="LogOutIcon" /> Выйти из Together</button></form>
-    </div>}
+      <div className="account-actions">
+        <a className="account-action" href={`/api/auth/start?${switchAccount}`}><i><Icon name="PlusIcon" /></i> Войти в другой аккаунт</a>
+        <form action="/api/auth/logout" method="post"><button className="account-action"><i><Icon name="LogOutIcon" /></i> Выйти из Together</button></form>
+      </div>
+      <a className="account-action account-manage" href={new URL("/cabinet", identityOrigin).href}><Icon name="SettingsIcon" /> Управление аккаунтом</a>
+      <div className="account-links">
+        <a href={new URL("/legal/privacy", identityOrigin).href}>Конфиденциальность</a>
+        <span aria-hidden="true">·</span>
+        <a href={new URL("/legal/terms", identityOrigin).href}>Условия</a>
+      </div>
+    </div></>}
   </div>;
 }
