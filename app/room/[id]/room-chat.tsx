@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Avatar } from "@/components/avatar";
 import { Icon } from "@/components/icon";
 import type { ChatMessage, MessageCommand, MessagePreview } from "@/lib/room";
 
@@ -12,10 +13,11 @@ function Quote({ message }: { message: MessagePreview }) {
   return <div className="chat-quote"><strong>{message.author.name}</strong><span>{message.text}</span></div>;
 }
 
-export function RoomChat({ active, messages, userId, online, onSend }: {
+export function RoomChat({ active, messages, userId, identityOrigin, online, onSend }: {
   active: boolean;
   messages: ChatMessage[];
   userId: string;
+  identityOrigin: string;
   online: boolean;
   onSend: (message: MessageCommand) => Promise<boolean>;
 }) {
@@ -73,16 +75,21 @@ export function RoomChat({ active, messages, userId, online, onSend }: {
   return <div className="room-chat" hidden={!active}>
     <div className="chat-log" ref={log} role="log" aria-label="Сообщения">
       {!messages.length && <div className="chat-empty"><Icon name="MessageIcon" size={27} /><p>В чате пока тихо</p><span>Напишите первое сообщение.</span></div>}
-      {messages.map((item) => {
+      {messages.map((item, index) => {
         const own = item.author.id === userId;
+        const startsGroup = messages[index - 1]?.author.id !== item.author.id;
+        const endsGroup = messages[index + 1]?.author.id !== item.author.id;
         return <div className={own ? "chat-message own-message" : "chat-message"} key={item.id}>
+          <div className="chat-avatar">
+            {endsGroup && <Avatar person={item.author} identityOrigin={identityOrigin} />}
+          </div>
           <div className="chat-bubble">
-            {!own && <span className="chat-name">{item.author.name}</span>}
+            {startsGroup && <span className="chat-name">{item.author.name}</span>}
             {item.replyTo && <Quote message={item.replyTo} />}
             <p>{item.text}</p>
             <time dateTime={item.createdAt}>{chatTime.format(new Date(item.createdAt))}</time>
           </div>
-          <button type="button" className="chat-reply" aria-label="Ответить на сообщение" title="Ответить" onClick={() => {
+          <button type="button" className="chat-reply" aria-label={`Ответить на сообщение от ${item.author.name}`} title="Ответить" onClick={() => {
             setReply(item);
             input.current?.focus();
           }}><Icon name="Reply" size={16} /></button>

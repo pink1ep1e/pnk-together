@@ -1,9 +1,11 @@
 import { currentUser } from "@/lib/auth";
-import { parseSource, type MediaResult, type Source } from "@/lib/media";
+import { parseSource, searchableTitle, type CatalogId, type MediaResult, type Source } from "@/lib/media";
 
 type Video = { url: string; title: string; duration?: number };
-type Catalog = { provider: Source["provider"]; load: () => Promise<Video[]> };
+type Catalog = { id: CatalogId; provider: Source["provider"]; load: () => Promise<Video[]> };
 const limit = 8;
+const cacheAge = 90_000;
+const cache = new Map<string, { expiresAt: number; work: Promise<MediaResult[]> }>();
 
 async function request<T>(url: URL, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { signal: AbortSignal.timeout(6000), redirect: "error", ...init });
@@ -70,43 +72,117 @@ async function kodik(query: string) {
   }));
 }
 
+async function peertube(query: string) {
+  const url = new URL("https://sepiasearch.org/api/v1/search/videos");
+  url.search = new URLSearchParams({ search: query, count: String(limit), nsfw: "false", isLive: "false" }).toString();
+  const { data } = await request<{ data: (Video & {
+    name: string; nsfw: boolean; isLive: boolean; privacy: { id: number };
+  })[] }>(url);
+  return data.filter((video) => !video.nsfw && !video.isLive && video.privacy?.id === 1)
+    .map(({ url, name, duration }) => ({ url, title: name, duration }));
+}
+
+async function commons(query: string) {
+  const title = query.replace(/[^\p{L}\p{M}\p{N}\s-]/gu, " ").trim();
+  const url = new URL("https://commons.wikimedia.org/w/api.php");
+  url.search = new URLSearchParams({
+    action: "query", generator: "search", gsrnamespace: "6", gsrlimit: String(limit * 2),
+    gsrsearch: `${title} filetype:video`, prop: "imageinfo", iiprop: "url|mime", formatversion: "2", format: "json",
+  }).toString();
+  const data = await request<{ query?: { pages: { index: number; title: string; imageinfo?: { url: string; mime: string }[] }[] }; error?: unknown }>(
+    url, { headers: { "User-Agent": "PNK Together/1.0 (https://together.pnkgo.ru)" } },
+  );
+  if (data.error) throw new Error("Wikimedia Commons search unavailable");
+  return (data.query?.pages ?? []).sort((a, b) => a.index - b.index).flatMap(({ title: name, imageinfo }) => {
+    const file = imageinfo?.[0];
+    if (!file || !/^video\/(?:webm|mp4)$/.test(file.mime)
+      || !file.url.startsWith("https://upload.wikimedia.org/wikipedia/commons/")) return [];
+    return [{ url: file.url.split("?")[0], title: name.replace(/^File:|\.(?:webm|mp4)$/gi, "") }];
+  });
+}
+
+async function archive(query: string) {
+  const words = query.match(/[\p{L}\p{M}\p{N}]+/gu);
+  if (!words?.length) return [];
+  const title = words.length === 1 ? `${words[0]}*` : `"${words.join(" ")}"`;
+  const url = new URL("https://archive.org/advancedsearch.php");
+  url.search = new URLSearchParams([
+    ["q", `mediatype:movies AND title:${title}`], ["fl[]", "identifier"], ["fl[]", "title"], ["rows", "5"], ["output", "json"],
+  ]).toString();
+  const signal = AbortSignal.timeout(4500);
+  const { response } = await request<{ response: { docs: { identifier: string; title: string }[] } }>(url, { signal });
+  const items = await Promise.allSettled(response.docs.filter(({ identifier }) => /^[\w.-]{1,150}$/.test(identifier) && /[\w-]/.test(identifier)).map(async (item) => {
+    const metadata = await request<{
+      is_dark?: boolean;
+      metadata?: { "access-restricted-item"?: string | boolean };
+      files?: { name: string; private?: string | boolean }[];
+    }>(new URL(`https://archive.org/metadata/${item.identifier}`), { signal });
+    const restricted = metadata.metadata?.["access-restricted-item"];
+    if (metadata.is_dark || restricted === true || restricted === "true") return null;
+    const file = metadata.files?.find(({ name, private: restrictedFile }) => (
+      restrictedFile !== true && restrictedFile !== "true" && typeof name === "string" && /\.(mp4|webm)$/i.test(name)
+      && name.split("/").every((part) => part && part !== "." && part !== "..")
+    ));
+    if (!file) return null;
+    const path = file.name.split("/").map(encodeURIComponent).join("/");
+    return { title: item.title, url: `https://archive.org/download/${item.identifier}/${path}` };
+  }));
+  if (items.length && items.every((item) => item.status === "rejected")) throw new Error("Internet Archive unavailable");
+  return items.flatMap((item) => item.status === "fulfilled" && item.value ? [item.value] : []);
+}
+
+function searchCatalog(catalog: Catalog, query: string) {
+  const key = `${catalog.id}:${query.toLowerCase()}`;
+  const now = Date.now();
+  const cached = cache.get(key);
+  if (cached && (cached.expiresAt > now)) return cached.work;
+  cache.delete(key);
+  if (cache.size >= 300) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  const work = catalog.load().then((items) => {
+    const results: MediaResult[] = [];
+    const seen = new Set<string>();
+    for (const video of items) {
+      const source = typeof video.url === "string" ? parseSource(video.url) : null;
+      if (source?.provider !== catalog.provider || typeof video.title !== "string" || !video.title.trim() || seen.has(source.url)) continue;
+      seen.add(source.url);
+      results.push({ catalog: catalog.id, source, title: video.title.trim().slice(0, 240), duration: video.duration });
+      if (results.length === limit) break;
+    }
+    return results;
+  });
+  const entry = { work, expiresAt: now + cacheAge };
+  cache.set(key, entry);
+  void work.catch(() => { if (cache.get(key) === entry) cache.delete(key); });
+  return work;
+}
+
 export async function GET(req: Request) {
   if (!await currentUser()) return Response.json({ error: "Войдите через PNK ID." }, { status: 401 });
-  const query = new URL(req.url).searchParams.get("q")?.trim() ?? "";
-  if (query.length < 2 || query.length > 120) {
-    return Response.json({ error: "Введите название от 2 до 120 символов." }, { status: 400 });
+  const query = new URL(req.url).searchParams.get("q")?.trim().replace(/\s+/gu, " ") ?? "";
+  if (!searchableTitle(query)) {
+    return Response.json({ error: "Введите от 3 букв или цифр. Название может содержать до 120 символов." }, { status: 400 });
   }
 
   const catalogs: Catalog[] = [
-    { provider: "rutube", load: () => rutube(query) },
-    { provider: "kodik", load: () => kodik(query) },
+    { id: "rutube", provider: "rutube", load: () => rutube(query) },
+    { id: "kodik", provider: "kodik", load: () => kodik(query) },
+    { id: "peertube", provider: "peertube", load: () => peertube(query) },
+    { id: "commons", provider: "file", load: () => commons(query) },
+    { id: "archive", provider: "file", load: () => archive(query) },
   ];
   const { YOUTUBE_DATA_API_KEY, VK_VIDEO_SEARCH_TOKEN } = process.env;
-  if (YOUTUBE_DATA_API_KEY) catalogs.push({ provider: "youtube", load: () => youtube(query, YOUTUBE_DATA_API_KEY) });
-  if (VK_VIDEO_SEARCH_TOKEN) catalogs.push({ provider: "vk", load: () => vk(query, VK_VIDEO_SEARCH_TOKEN) });
-  const settled = await Promise.allSettled(catalogs.map(({ load }) => load()));
-  const unavailable: Source["provider"][] = [];
-  const results: MediaResult[] = [];
-  const seen = new Set<string>();
-
-  for (const [i, batch] of settled.entries()) {
-    const { provider } = catalogs[i];
-    if (batch.status === "rejected") {
-      unavailable.push(provider);
-      continue;
-    }
-    let added = 0;
-    for (const video of batch.value) {
-      const source = typeof video.url === "string" ? parseSource(video.url) : null;
-      if (source?.provider !== provider || typeof video.title !== "string" || !video.title.trim() || seen.has(source.url)) continue;
-      seen.add(source.url);
-      results.push({ source, title: video.title.trim().slice(0, 240), duration: video.duration });
-      if (++added === limit) break;
-    }
-  }
+  if (YOUTUBE_DATA_API_KEY) catalogs.push({ id: "youtube", provider: "youtube", load: () => youtube(query, YOUTUBE_DATA_API_KEY) });
+  if (VK_VIDEO_SEARCH_TOKEN) catalogs.push({ id: "vk", provider: "vk", load: () => vk(query, VK_VIDEO_SEARCH_TOKEN) });
+  const settled = await Promise.allSettled(catalogs.map((catalog) => searchCatalog(catalog, query)));
+  const unavailable = catalogs.filter((_, index) => settled[index].status === "rejected").map(({ id }) => id);
+  const batches = settled.flatMap((batch) => batch.status === "fulfilled" ? [batch.value] : []);
+  const results = Array.from({ length: limit }, (_, index) => batches.flatMap((batch) => batch[index] ? [batch[index]] : [])).flat();
 
   if (unavailable.length === catalogs.length) {
     return Response.json({ error: "Поиск временно недоступен. Можно вставить ссылку на видео." }, { status: 502 });
   }
-  return Response.json({ results, unavailable, catalogs: catalogs.map(({ provider }) => provider) });
+  return Response.json({ results, unavailable, catalogs: catalogs.map(({ id }) => id) });
 }

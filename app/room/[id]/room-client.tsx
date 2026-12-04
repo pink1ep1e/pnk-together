@@ -439,7 +439,8 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
           <button type="button" aria-pressed={tab === "chat"} onClick={() => setTab("chat")}><Icon name="MessageIcon" size={16} /> Чат</button>
           <button type="button" aria-pressed={tab === "settings"} onClick={() => setTab("settings")}><Icon name="SettingsIcon" size={16} /> Настройки</button>
         </div>
-        <RoomChat active={tab === "chat"} messages={messages} userId={user.id} online={online} onSend={(value) => send("room:message", value)} />
+        <RoomChat active={tab === "chat"} messages={messages} userId={user.id} identityOrigin={identityOrigin}
+          online={online} onSend={(value) => send("room:message", value)} />
         {tab === "settings" && <div className="room-settings">
           <section aria-label="Настройки комнаты" className="room-settings-card">
             <button type="button" className="room-settings-action" onClick={copyInvite}><Icon name={copied ? "CheckIcon" : "CopyIcon"} /> {copied ? "Ссылка скопирована" : "Скопировать приглашение"}</button>

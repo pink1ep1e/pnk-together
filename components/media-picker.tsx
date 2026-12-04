@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { parseSource, providers, type MediaResult, type Source } from "@/lib/media";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { mediaCatalogs, parseSource, searchableTitle, type CatalogId, type MediaResult } from "@/lib/media";
 import { Icon } from "./icon";
 
 type Props = {
@@ -13,27 +13,52 @@ type Props = {
 
 type SearchResponse = {
   results: MediaResult[];
-  catalogs: Source["provider"][];
-  unavailable: Source["provider"][];
+  catalogs: CatalogId[];
+  unavailable: CatalogId[];
   error?: string;
 };
+const looksLikeUrl = /^(?:[a-z][a-z\d+.-]*:\/\/|www\.|[\w.-]+\.[a-z]{2,}\/)/i;
+const searchDelay = 350;
 
 export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
   const [value, setValue] = useState("");
   const [search, setSearch] = useState<SearchResponse | null>(null);
-  const [catalog, setCatalog] = useState<Source["provider"] | "all">("all");
+  const [catalog, setCatalog] = useState<CatalogId | "all">("all");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const selected = useRef("");
   const request = useRef<AbortController | null>(null);
+  const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const composing = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const direct = parseSource(value.trim());
-  const catalogChoices = [...new Set(search?.results.map(({ source }) => source.provider))];
-  useEffect(() => () => request.current?.abort(), []);
+  const catalogChoices = [...new Set(search?.results.map((result) => result.catalog))];
+  const cancelSearch = useCallback(() => {
+    if (debounce.current !== null) clearTimeout(debounce.current);
+    debounce.current = null;
+    request.current?.abort();
+    request.current = null;
+  }, []);
+  useEffect(() => cancelSearch, [cancelSearch]);
+  useEffect(() => {
+    if (disabled) {
+      cancelSearch();
+      setBusy(false);
+    }
+  }, [cancelSearch, disabled]);
+
+  function dismissSearch() {
+    cancelSearch();
+    setBusy(false);
+    setSearch(null);
+    setError("");
+  }
 
   async function pick(url: string, label: string, title?: string) {
+    cancelSearch();
     setSaving(true);
+    setBusy(false);
     setError("");
     try {
       if (await onSelect(url, title)) {
@@ -45,14 +70,32 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
     } finally { setSaving(false); }
   }
 
-  async function submit() {
+  function queueSearch(next: string) {
+    const query = next.trim();
+    if (disabled || saving || composing.current || looksLikeUrl.test(query) || !searchableTitle(query)) return;
+    debounce.current = setTimeout(() => {
+      debounce.current = null;
+      void findVideos(query);
+    }, searchDelay);
+  }
+
+  function submit() {
     const query = value.trim();
-    if (!query || disabled || busy || saving || selected.current) return;
-    if (direct) return pick(direct.url, query);
-    if (/^(?:[a-z][a-z\d+.-]*:\/\/|www\.)/i.test(query)) {
-      setError("Вставьте HTTPS-ссылку на YouTube, VK Видео, RUTUBE, Kodik, MP4 или WebM.");
+    if (!query || disabled || busy || saving || selected.current || composing.current) return;
+    if (direct) return void pick(direct.url, query);
+    if (looksLikeUrl.test(query)) {
+      setError("Вставьте HTTPS-ссылку на YouTube, VK Видео, RUTUBE, Kodik, PeerTube, MP4 или WebM.");
       return;
     }
+    if (!searchableTitle(query)) {
+      setError("Введите от 3 букв или цифр. Название может содержать до 120 символов.");
+      return;
+    }
+    void findVideos(query);
+  }
+
+  async function findVideos(query: string) {
+    cancelSearch();
     setSearch(null);
     setCatalog("all");
     setError("");
@@ -68,32 +111,39 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
     } catch {
       if (!controller.signal.aborted) setError("Поиск временно недоступен.");
     } finally {
-      if (!controller.signal.aborted) setBusy(false);
+      if (!controller.signal.aborted) {
+        request.current = null;
+        setBusy(false);
+      }
     }
   }
 
   return <div className="media-picker"
     onBlur={(event) => {
-      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setSearch(null);
+      if (!event.currentTarget.contains(event.relatedTarget)) dismissSearch();
     }}
     onKeyDown={(event) => {
-      if (event.key === "Escape" && search) {
+      if (event.key === "Escape" && (search || busy || debounce.current !== null)) {
         event.stopPropagation();
-        setSearch(null);
+        dismissSearch();
         input.current?.focus();
       }
     }}>
     <div className="media-picker-field id-field">
       <input ref={input} id={id} type="text" aria-label="Название фильма или ссылка на видео" placeholder=" " maxLength={2048}
-        autoComplete="off" disabled={saving} value={value}
+        autoComplete="off" readOnly={saving} value={value}
+        onCompositionStart={() => { composing.current = true; dismissSearch(); }}
+        onCompositionEnd={(event) => {
+          composing.current = false;
+          cancelSearch();
+          queueSearch(event.currentTarget.value);
+        }}
         onChange={(event) => {
-          request.current?.abort();
-          setBusy(false);
-          setSearch(null);
-          setError("");
+          dismissSearch();
           selected.current = "";
           setValue(event.target.value);
           onEdit?.(event.target.value);
+          queueSearch(event.target.value);
         }}
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.nativeEvent.isComposing) {
@@ -111,18 +161,18 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
     {error && <p className="media-picker-status error" role="alert">{error}</p>}
     {search && <div className="media-results">
       <p className="media-picker-status" role="status">
-        {search.results.length ? "Результаты" : "Ничего не найдено"} · {search.catalogs.filter((site) => !search.unavailable.includes(site)).map((site) => providers[site]).join(", ")}
+        {search.results.length ? "Результаты" : "Ничего не найдено"}
       </p>
-      {!!search.unavailable.length && <p className="media-picker-status">{search.unavailable.map((site) => providers[site]).join(", ")} временно недоступен.</p>}
+      {!!search.unavailable.length && <p className="media-picker-status">Временно недоступны: {search.unavailable.map((site) => mediaCatalogs[site]).join(", ")}</p>}
       {catalogChoices.length > 1 && <div className="media-catalogs" aria-label="Плееры">
         <button type="button" aria-pressed={catalog === "all"} onClick={() => setCatalog("all")}>Все</button>
-        {catalogChoices.map((site) => <button key={site} type="button" aria-pressed={catalog === site} onClick={() => setCatalog(site)}>{providers[site]}</button>)}
+        {catalogChoices.map((site) => <button key={site} type="button" aria-pressed={catalog === site} onClick={() => setCatalog(site)}>{mediaCatalogs[site]}</button>)}
       </div>}
       <ul aria-label="Найденные видео">
-        {search.results.filter(({ source }) => catalog === "all" || source.provider === catalog).map(({ source, title, duration }) => <li key={source.url}>
+        {search.results.filter((result) => catalog === "all" || result.catalog === catalog).map(({ source, catalog: site, title, duration }) => <li key={`${site}:${source.url}`}>
           <button type="button" onClick={() => void pick(source.url, title, title)} disabled={disabled || saving}>
             <span>{title}</span>
-            <small>{providers[source.provider]}{typeof duration === "number" && duration >= 60 ? ` · ${Math.floor(duration / 60)} мин` : ""}</small>
+            <small>{mediaCatalogs[site]}{typeof duration === "number" && duration >= 60 ? ` · ${Math.floor(duration / 60)} мин` : ""}</small>
           </button>
         </li>)}
       </ul>

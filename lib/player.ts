@@ -100,7 +100,41 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
   let closed = false;
   let cleanup: (() => void) | undefined;
 
-  if (source.provider === "rutube") {
+  if (source.provider === "peertube") {
+    if (url.origin === window.location.origin) {
+      events.error();
+      return () => {};
+    }
+    iframe.sandbox.value = "allow-scripts allow-same-origin allow-presentation";
+    url.searchParams.set("api", "1");
+    url.searchParams.set("p2p", "0");
+    let time = 0;
+    let duration = 0;
+    let lastStatus: string | undefined;
+    void import("@peertube/embed-api").then(async ({ PeerTubePlayer }) => {
+      if (closed) return;
+      const instance = new PeerTubePlayer(iframe);
+      cleanup = () => instance.destroy();
+      instance.addEventListener("playbackStatusUpdate", (state: { position: number; duration?: number | string; playbackState: string }) => {
+        if (closed) return;
+        if (Number.isFinite(state.position)) time = state.position;
+        const length = Number(state.duration);
+        if (Number.isFinite(length)) duration = length;
+        const status = state.playbackState;
+        if (status === lastStatus) return;
+        lastStatus = status;
+        if (status === "playing" || status === "paused" || status === "ended") events.status(status);
+      });
+      await instance.ready;
+      if (closed) return;
+      events.ready({
+        play: () => instance.play(), pause: () => { void instance.pause().catch(() => {}); },
+        seek: (value) => { void instance.seek(value).then(() => { time = value; }).catch(() => {}); },
+        time: () => time, duration: () => duration,
+        volume: (value) => { void instance.setVolume(value).catch(() => {}); },
+      });
+    }).catch(() => { if (!closed) events.error(); });
+  } else if (source.provider === "rutube") {
     let activeSource = source;
     let time = 0;
     let duration = 0;
