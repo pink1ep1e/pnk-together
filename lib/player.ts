@@ -33,7 +33,7 @@ type ContentState = "playing" | "paused";
 type Events = {
   ready(player: Player): void;
   status(
-    state: ContentState | "buffering" | "ended" | "ad-pending" | "advertising" | "ad-ended",
+    state: ContentState | "buffering" | "ended" | "seeked" | "ad-pending" | "advertising" | "ad-ended",
     ad?: { preroll?: boolean; contentState?: ContentState },
   ): void;
   blocked(): void;
@@ -207,7 +207,7 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
           } else if (data?.state === "buffering") {
             if (!advertising && !adPending) events.status("buffering");
           } else if (data?.state === "seeked") {
-            if (!advertising && !adPending) events.status(contentState);
+            if (!advertising && !adPending) events.status("seeked");
           }
         }
         if (type === "player:playComplete") events.status("ended");
@@ -236,7 +236,9 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
     }
     function receive(event: MessageEvent) {
       if (event.origin !== url.origin || event.source !== iframe.contentWindow) return;
-      const { key, value } = event.data ?? {};
+      let payload = event.data;
+      try { if (typeof payload === "string") payload = JSON.parse(payload); } catch { return; }
+      const { key, value } = payload ?? {};
       if (typeof key !== "string" || !key.startsWith("kodik_player_")) return;
       markReady();
       if (key === "kodik_player_current_episode" && url.pathname.startsWith("/serial/")) {
@@ -253,6 +255,7 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
       }
       if (key === "kodik_player_duration_update" && Number.isFinite(value)) duration = value;
       if (["kodik_player_time", "kodik_player_time_update", "kodik_player_seek"].includes(key) && Number.isFinite(value)) time = value;
+      if (key === "kodik_player_seek") events.status("seeked");
       if (key === "kodik_player_play" || key === "kodik_player_video_started") events.status("playing");
       if (key === "kodik_player_pause") events.status("paused");
       if (key === "kodik_player_video_ended") events.status("ended");

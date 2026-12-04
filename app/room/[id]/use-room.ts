@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
-import type { ChatMessage, EpisodeCommand, GuestNameCommand, MessageCommand, Person, PlaybackCommand, RoomPerson, RoomPlayback, Snapshot, WatchPosition, WatchSample } from "@/lib/room";
+import type { ChatMessage, EpisodeCommand, GuestNameCommand, MessageCommand, Person, PlaybackCommand, RoomPerson, RoomPlayback, Snapshot, WatchPosition, WatchReport } from "@/lib/room";
 
 function mergeMessages(existing: ChatMessage[], incoming: ChatMessage[]) {
   return [...new Map([...existing, ...incoming].map((item) => [item.id, item])).values()]
@@ -16,7 +16,7 @@ export function useRoom(roomId: string) {
   const [playback, setPlayback] = useState<RoomPlayback | null>(null);
   const [people, setPeople] = useState<RoomPerson[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [status, setStatus] = useState<"connecting" | "online" | "offline" | "expired">("connecting");
+  const [status, setStatus] = useState<"connecting" | "online" | "offline" | "expired" | "room-expired">("connecting");
   const [error, setError] = useState("");
 
   const apply = useCallback((update: RoomPlayback) => {
@@ -58,12 +58,13 @@ export function useRoom(roomId: string) {
     });
     socket.on("disconnect", () => {
       connection++;
-      setStatus((value) => value === "expired" ? value : "offline");
+      setStatus((value) => value === "expired" || value === "room-expired" ? value : "offline");
     });
     socket.on("connect_error", (reason) => {
-      setStatus(reason.message === "auth" ? "expired" : "offline");
+      setStatus(reason.message === "auth" ? "expired" : reason.message === "room-expired" ? "room-expired" : "offline");
     });
     socket.on("session:expired", () => setStatus("expired"));
+    socket.on("room:expired", () => setStatus("room-expired"));
     socket.on("room:playback", apply);
     socket.on("room:people", setPeople);
     socket.on("room:profile", (profile: Person) => {
@@ -79,10 +80,16 @@ export function useRoom(roomId: string) {
         ? { ...person, watching } : person));
     });
     socket.on("room:message", (item: ChatMessage) => setMessages((old) => mergeMessages(old, [item])));
+    const leave = () => socket.disconnect();
+    const restore = (event: PageTransitionEvent) => { if (event.persisted) socket.connect(); };
+    window.addEventListener("pagehide", leave);
+    window.addEventListener("pageshow", restore);
     const timer = window.setInterval(() => { if (socket.connected) void ping(); }, 25000);
     return () => {
       closed = true;
       clearInterval(timer);
+      window.removeEventListener("pagehide", leave);
+      window.removeEventListener("pageshow", restore);
       socket.removeAllListeners();
       socket.disconnect();
       conn.current = null;
@@ -111,7 +118,7 @@ export function useRoom(roomId: string) {
     }
   }, [apply]);
 
-  const sharePosition = useCallback((sample: WatchSample) => {
+  const sharePosition = useCallback((sample: WatchReport) => {
     conn.current?.volatile.emit("room:position", sample);
   }, []);
 

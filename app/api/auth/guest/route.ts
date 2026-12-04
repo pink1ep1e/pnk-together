@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { appOrigin, cookieOptions, returnPath } from "@/lib/config";
 import { db } from "@/lib/db.mjs";
+import { roomExpiresAt } from "@/lib/room-lifetime.mjs";
 import { createSession, getSession, sessionAge, sessionCookie } from "@/lib/session.mjs";
 
 const names = ["Лис", "Кот", "Енот", "Сокол", "Барс", "Панда", "Филин", "Выдра", "Ёж", "Кит"];
@@ -10,8 +11,8 @@ const names = ["Лис", "Кот", "Енот", "Сокол", "Барс", "Пан
 export async function GET(req: NextRequest) {
   const next = returnPath(req.nextUrl.searchParams.get("next"));
   if (!next.startsWith("/room/")) return new NextResponse(null, { status: 404 });
-  const room = await db.room.findUnique({ where: { id: next.slice(6) }, select: { id: true } });
-  if (!room) return NextResponse.redirect(new URL(next, appOrigin), 303);
+  const room = await db.room.findUnique({ where: { id: next.slice(6) }, select: { createdAt: true } });
+  if (!room || roomExpiresAt(room.createdAt) <= Date.now()) return NextResponse.redirect(new URL(next, appOrigin), 303);
   const res = NextResponse.redirect(new URL(next, appOrigin), 303);
   res.headers.set("Cache-Control", "private, no-store");
   if (await getSession(req.cookies.get(sessionCookie)?.value)) return res;

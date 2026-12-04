@@ -161,7 +161,7 @@ function searchCatalog(catalog: Catalog, query: string) {
 
 export async function GET(req: Request) {
   const user = await currentUser();
-  if (!user || user.isGuest) return Response.json({ error: "Войдите через PNK ID." }, { status: 401 });
+  if (!user) return Response.json({ error: "Откройте комнату или войдите через PNK ID." }, { status: 401 });
   const query = new URL(req.url).searchParams.get("q")?.trim().replace(/\s+/gu, " ") ?? "";
   if (!searchableTitle(query)) {
     return Response.json({ error: "Введите от 3 букв или цифр. Название может содержать до 120 символов." }, { status: 400 });

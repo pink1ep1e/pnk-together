@@ -31,16 +31,13 @@ h1, h2, h3, p { margin: 0; }
 .site-header { border-bottom: 1px solid #22242b; }
 .header-inner { min-height: 76px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .brand { display: inline-flex; min-height: 44px; align-items: center; gap: 11px; font: 650 16px/1 var(--heading); letter-spacing: -.055em; white-space: nowrap; }
-.brand-mark { display: block; flex: none; width: 36px; height: 36px; background: url("/cherry-hug.png") center / contain no-repeat; }
-.brand-mark:has(video) { background-image: none; }
-.brand-mark video { display: block; width: 100%; height: 100%; object-fit: contain; }
+.brand-mark { display: block; flex: none; width: 46px; height: 46px; background: url("/cherry-hug.webp") center / contain no-repeat; }
 @media (prefers-reduced-motion: reduce) {
-  .brand-mark:has(video) { background-image: url("/cherry-hug.png"); }
-  .brand-mark video { display: none; }
+  .brand-mark { background-image: url("/cherry-hug.png"); }
 }
 .brand-space { display: inline-block; width: .3em; }
 .brand-small { font-size: 13px; }
-.brand-small .brand-mark { width: 28px; height: 28px; }
+.brand-small .brand-mark { width: 32px; height: 32px; }
 .button, .icon-button { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 10px; padding: 0 16px; color: #fff; border: 0; border-radius: 14px; font-weight: 650; white-space: nowrap; transition: background .16s, color .16s; }
 .icon-button { min-width: 44px; padding: 0; background: #272a32; }
 .icon-button:hover { background: #363b47; }
@@ -195,8 +192,6 @@ h1, h2, h3, p { margin: 0; }
 .player video { object-fit: cover; }
 .player:fullscreen { border-radius: 0; }
 .player-placeholder { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 12px; background: #000; color: #b3c2dc; text-align: center; }
-.player-toolbar { position: absolute; inset: 8px 8px auto auto; display: flex; gap: 5px; }
-.player-toolbar .icon-button { background: #272a32ed; }
 .player .player-start { min-width: 76px; min-height: 76px; z-index: 1; border-radius: 50%; background: #11141c; box-shadow: 0 5px 20px #0005; }
 .player .player-start:hover { background: #242a36; }
 .player-start svg { margin-left: 4px; }
@@ -219,7 +214,6 @@ h1, h2, h3, p { margin: 0; }
 .room-notice a { pointer-events: auto; text-decoration: underline; color: #a8c9ff; }
 .room-embed-footer { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .room-embed-notices { display: grid; gap: 5px; }
-.room-embed-tools { display: flex; gap: 5px; margin-left: auto; }
 
 .room-sidebar { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; height: max(360px, calc(100dvh - 98px)); }
 .room-attendees { display: flex; align-items: flex-end; gap: 10px; min-width: 0; }
@@ -272,6 +266,9 @@ h1, h2, h3, p { margin: 0; }
 .chat-send:not(:disabled):hover { background: #005ae4; }
 .chat-emojis { position: absolute; z-index: 2; inset: auto auto calc(100% + 8px) 0; max-width: 100%; display: grid; grid-template-columns: repeat(6, minmax(0, 36px)); padding: 7px; border-radius: 14px; background: #242732; box-shadow: 0 8px 24px #0007; }
 .chat-emojis button { height: 36px; border-radius: 8px; font-size: 20px; }
+.chat-emoji { display: inline-block; vertical-align: -.2em; width: 1.25em; height: 1.25em; object-fit: contain; }
+.chat-emojis .chat-emoji { width: 24px; height: 24px; }
+.room-chat textarea, .chat-bubble, .chat-emojis button { font-family: "Google Sans Variable", "Apple Color Emoji", system-ui, sans-serif; }
 .room-settings-card { margin-bottom: 6px; padding: 6px; border-radius: 14px; background: var(--field); }
 .guest-name { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .guest-name .id-field { flex: 1 1 145px; }
@@ -325,7 +322,7 @@ h1, h2, h3, p { margin: 0; }
 @media (max-width: 410px) {
   .wrap { width: calc(100% - 28px); }
   .brand { font-size: 14px; gap: 6px; }
-  .brand-mark { width: 30px; height: 30px; }
+  .brand-mark { width: 38px; height: 38px; }
   .site-header-landing .header-inner { gap: 8px; }
   .account-name { display: none; }
   .room-controls { padding-inline: 8px; }

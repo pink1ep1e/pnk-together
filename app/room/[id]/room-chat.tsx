@@ -7,10 +7,31 @@ import type { ChatMessage, MessageCommand, MessagePreview } from "@/lib/room";
 
 const chatTime = new Intl.DateTimeFormat("ru", { hour: "2-digit", minute: "2-digit" });
 const emojis = ["😀", "😂", "🥹", "😍", "😎", "🤔", "😮", "😢", "😭", "😅", "🤯", "🙈", "👍", "👏", "🙌", "❤️", "🔥", "🍿"];
+const emojiSet = new Set(emojis);
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const maxLength = 1000;
 
-function Quote({ message }: { message: MessagePreview }) {
-  return <div className="chat-quote"><strong>{message.author.name}</strong><span>{message.text}</span></div>;
+function Emoji({ value }: { value: string }) {
+  const code = Array.from(value, (character) => character.codePointAt(0)!.toString(16)).join("-");
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img className="chat-emoji" src={`/chat-emoji/${code}.webp`} alt={value} draggable={false} />;
+}
+
+function ChatText({ text, nativeEmoji }: { text: string; nativeEmoji: boolean }) {
+  if (nativeEmoji) return text;
+  const parts = [];
+  let start = 0;
+  for (const { segment, index } of graphemes.segment(text)) {
+    if (!emojiSet.has(segment)) continue;
+    parts.push(text.slice(start, index), <Emoji key={index} value={segment} />);
+    start = index + segment.length;
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+function Quote({ message, nativeEmoji }: { message: MessagePreview; nativeEmoji: boolean }) {
+  return <div className="chat-quote"><strong>{message.author.name}</strong><span><ChatText text={message.text} nativeEmoji={nativeEmoji} /></span></div>;
 }
 
 export function RoomChat({ active, messages, userId, identityOrigin, online, onSend }: {
@@ -29,6 +50,11 @@ export function RoomChat({ active, messages, userId, identityOrigin, online, onS
   const [sending, setSending] = useState(false);
   const [reply, setReply] = useState<MessagePreview | null>(null);
   const [showEmojis, setShowEmojis] = useState(false);
+  const [nativeEmoji, setNativeEmoji] = useState(false);
+
+  useEffect(() => {
+    setNativeEmoji(/Mac|iPhone|iPad|iPod/.test(navigator.platform));
+  }, []);
 
   useEffect(() => {
     if (active && log.current) log.current.scrollTop = log.current.scrollHeight;
@@ -85,8 +111,8 @@ export function RoomChat({ active, messages, userId, identityOrigin, online, onS
           </div>
           <div className="chat-bubble">
             {startsGroup && <span className="chat-name">{item.author.name}</span>}
-            {item.replyTo && <Quote message={item.replyTo} />}
-            <p>{item.text}</p>
+            {item.replyTo && <Quote message={item.replyTo} nativeEmoji={nativeEmoji} />}
+            <p><ChatText text={item.text} nativeEmoji={nativeEmoji} /></p>
             <time dateTime={item.createdAt}>{chatTime.format(new Date(item.createdAt))}</time>
           </div>
           <button type="button" className="chat-reply" aria-label={`Ответить на сообщение от ${item.author.name}`} title="Ответить" onClick={() => {
@@ -98,7 +124,7 @@ export function RoomChat({ active, messages, userId, identityOrigin, online, onS
     </div>
     <form className="chat-compose" onSubmit={submit}>
       {reply && <div className="chat-reply-preview">
-        <Quote message={reply} />
+        <Quote message={reply} nativeEmoji={nativeEmoji} />
         <button type="button" className="chat-tool" aria-label="Отменить ответ" onClick={() => {
           setReply(null);
           input.current?.focus();
@@ -120,11 +146,13 @@ export function RoomChat({ active, messages, userId, identityOrigin, online, onS
           <button ref={emojiTrigger} type="button" className="chat-tool" aria-label="Эмодзи" aria-expanded={showEmojis}
             onClick={() => setShowEmojis((open) => !open)}><Icon name="Smile" size={20} /></button>
           {showEmojis && <div className="chat-emojis" role="group" aria-label="Выбрать эмодзи">
-            {emojis.map((emoji) => <button key={emoji} type="button" onClick={() => addEmoji(emoji)}>{emoji}</button>)}
+            {emojis.map((emoji) => <button key={emoji} type="button" aria-label={emoji} onClick={() => addEmoji(emoji)}>
+              {nativeEmoji ? emoji : <Emoji value={emoji} />}
+            </button>)}
           </div>}
         </div>
         <button type="submit" className="chat-send" aria-label="Отправить" title="Отправить" disabled={!draft.trim() || !online || sending}>
-          <Icon name="ArrowUpIcon" size={21} />
+          <Icon name="ArrowUpIcon" size={17} />
         </button>
       </div>
     </form>

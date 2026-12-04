@@ -7,7 +7,7 @@ import { idOrigin, loginHref } from "@/lib/config";
 const steps = [
   { icon: "Link2Icon", title: "Добавьте видео", text: "Вставьте ссылку с YouTube, VK Видео или RUTUBE." },
   { icon: "UsersIcon", title: "Позовите друзей", text: "Отправьте ссылку на комнату. Друзья смогут зайти как гости." },
-  { icon: "MessageIcon", title: "Смотрите вместе", text: "Ведущий управляет видео у всех, а обсуждать просмотр можно в чате." },
+  { icon: "MessageIcon", title: "Смотрите вместе", text: "Воспроизведение синхронизируется у участников. Обсуждайте видео в чате." },
 ] as const;
 
 function RoomPreview() {

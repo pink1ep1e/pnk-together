@@ -65,6 +65,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   blockedRef.current = blocked;
   const nativeSyncUntil = useRef(0);
   const nativeRequest = useRef<Promise<boolean> | null>(null);
+  const nativeIntent = useRef<{ kind: PlaybackCommand["kind"]; version: number; resumeAt?: number } | null>(null);
   const ended = useRef<() => void>(() => {});
   const adChanged = useRef<(value: "advertising" | "ad-ended", preroll?: boolean) => void>(() => {});
 
@@ -127,6 +128,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     adStart.current = null;
     nativeSyncUntil.current = 0;
     nativeRequest.current = null;
+    nativeIntent.current = null;
     switchingFrame.current = false;
     unexpectedSource.current = null;
     lastSharedAt.current = 0;
@@ -142,17 +144,29 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
       },
       status(value, ad) {
         if (!active) return;
+        const state = latest.current;
+        const previous = mode.current;
         const adEnded = value === "ad-ended";
-        const firstRutubePlayback = rutubeFrame && value === "playing" && !contentStarted.current;
-        mode.current = adEnded ? ad?.contentState ?? "buffering" : value;
-        setAdvertising(value === "advertising" || value === "ad-pending");
+        const firstPlayback = value === "playing" && !contentStarted.current;
+        const requested = Date.now() < nativeSyncUntil.current;
+        if (value !== "seeked") mode.current = adEnded ? ad?.contentState ?? "buffering" : value;
+        if (embeddedFrame && state && !requested && previous !== "advertising" && previous !== "ad-pending") {
+          if (value === "playing" && !state.playing) {
+            nativeIntent.current = { kind: "play", version: state.version, resumeAt: firstPlayback ? state.position : undefined };
+          } else if (value === "paused" && state.playing && previous === "playing") {
+            nativeIntent.current = { kind: "pause", version: state.version };
+          } else if (value === "seeked" && contentStarted.current) {
+            nativeIntent.current = { kind: "seek", version: state.version };
+          }
+        }
+        if (value !== "seeked") setAdvertising(value === "advertising" || value === "ad-pending");
         if (value === "advertising" || adEnded) adChanged.current(value, ad?.preroll);
         if (adEnded || value === "playing") {
           contentStarted.current = true;
           setBlocked(false);
           setOfferLocalStart(false);
         }
-        if ((adEnded || firstRutubePlayback) && (!owner || !embeddedFrame || latest.current?.playing)) {
+        if ((adEnded || firstPlayback && embeddedFrame) && state?.playing) {
           catchUpPending.current = true;
           queueMicrotask(() => { if (active) syncNow.current(); });
         }
@@ -176,7 +190,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const sync = useCallback((force = false) => {
     const adapter = player.current;
     const state = latest.current;
-    if (!adapter || !state) return;
+    if (!adapter || !state || (!force && nativeRequest.current) || nativeIntent.current?.version === state.version) return;
     const observed = adapter.source?.();
     if (switchingFrame.current || (observed && observed.url !== state.source.url)) return;
     const length = adapter.duration();
@@ -188,24 +202,24 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     if (nativeOwner && !force && !recovering) return;
     catchUpPending.current = false;
     const gap = Math.abs(adapter.time() - target);
-    const startingRutube = isRutube && state.playing && !contentStarted.current;
+    const startingEmbed = embedded && state.playing && !contentStarted.current;
     const tolerance = recovering ? 0.04 : nativeOwner ? (state.playing ? 1.25 : 0.35)
       : force ? 0.04 : state.playing ? 1.25 : 0.6;
-    if (!startingRutube && gap > tolerance) {
-      if (nativeOwner) nativeSyncUntil.current = Date.now() + 1200;
+    if (!startingEmbed && gap > tolerance) {
+      if (embedded) nativeSyncUntil.current = Date.now() + 900;
       adapter.seek(target);
     }
     if (!state.playing) {
-      if (mode.current === "playing" || (!nativeOwner && (force || recovering))) {
-        if (nativeOwner) nativeSyncUntil.current = Date.now() + 1200;
+      if (mode.current === "playing" || (force && mode.current === "buffering")) {
+        if (embedded) nativeSyncUntil.current = Date.now() + 900;
         adapter.pause();
       }
     } else if (!(length && target >= length - 0.1)
       && (mode.current === "paused" || mode.current === "ended" || (force && mode.current !== "playing"))) {
-      if (nativeOwner) nativeSyncUntil.current = Date.now() + 1200;
+      if (embedded) nativeSyncUntil.current = Date.now() + 900;
       playLocal(adapter);
     }
-  }, [clock, isRutube, nativeOwner, playLocal]);
+  }, [clock, embedded, nativeOwner, playLocal]);
   syncNow.current = sync;
 
   const version = playback?.version;
@@ -241,7 +255,8 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
       const isAd = mode.current === "advertising" || mode.current === "ad-pending";
       if (Number.isFinite(time) && now - lastSharedAt.current >= 1000) {
         lastSharedAt.current = now;
-        sharePosition({ sourceUrl: localSource.url, position: time, advertising: isAd });
+        sharePosition({ sourceUrl: localSource.url, position: time, advertising: isAd,
+          playing: mode.current === "playing" && !catchUpPending.current && now >= nativeSyncUntil.current, version: state.version });
       }
       const sourceChanged = observed && observed.url !== state.source.url;
       if (sourceChanged && !owner) {
@@ -255,8 +270,14 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
         return;
       }
       unexpectedSource.current = null;
-      if (!nativeOwner || nativeRequest.current || now < nativeSyncUntil.current || anchoringAfterAd.current) return;
-      const command = sourceChanged ? undefined : nativePlaybackCommand(state, mode.current, time, total, now + clock.current);
+      if (!embedded || nativeRequest.current || anchoringAfterAd.current) return;
+      const intent = nativeIntent.current;
+      nativeIntent.current = null;
+      if (intent?.version === state.version && intent.kind === "seek" && !Number.isFinite(time)) return;
+      const command = sourceChanged ? undefined : intent?.version === state.version
+        ? { kind: intent.kind, position: intent.resumeAt ?? time, version: state.version }
+        : nativeOwner && now >= nativeSyncUntil.current && contentStarted.current
+          ? nativePlaybackCommand(state, mode.current, time, total, now + clock.current) : undefined;
       if (!sourceChanged && !command) return;
       let request;
       if (sourceChanged) {
@@ -270,7 +291,13 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
       } else return;
       nativeRequest.current = request;
       void request.finally(() => {
-        if (nativeRequest.current === request) nativeRequest.current = null;
+        if (nativeRequest.current === request) {
+          nativeRequest.current = null;
+          if (command?.kind === "play" && intent?.resumeAt !== undefined && Math.abs(time - intent.resumeAt) > 0.6) {
+            catchUpPending.current = true;
+            syncNow.current();
+          }
+        }
       });
     };
     sample();
@@ -299,7 +326,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   }
 
   function command(kind: PlaybackCommand["kind"], value: number) {
-    if (playback && owner && Number.isFinite(value)) {
+    if (playback && Number.isFinite(value)) {
       void send("room:playback", { kind, position: value, version: playback.version });
     }
   }
@@ -349,7 +376,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const displayTime = seeking ?? position;
   const seekTime = Math.min(displayTime, duration || 1);
   const canControl = ready && online && !!playback && !mediaError;
-  const showPlay = ready && !mediaError && (needActivation || (owner && canControl && !playing));
+  const showPlay = ready && !mediaError && (needActivation || (canControl && !playing));
   function viewingStatus(person: RoomPerson) {
     const watching = person.watching;
     if (!watching || watching.sourceUrl !== url || Date.now() + clock.current - watching.updatedAt > 7000) {
@@ -359,19 +386,18 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   }
   const roomNotices = <>
     {status !== "online" && <p className="room-notice" role="status">{status === "connecting" ? "Подключаемся к комнате…" :
-      status === "expired" ? user.isGuest ? <a href={`/room/${room.id}`}>Обновить комнату</a>
+      status === "room-expired" ? "Срок жизни комнаты истёк." : status === "expired" ? user.isGuest ? <a href={`/room/${room.id}`}>Обновить комнату</a>
         : <a href={loginHref(`/room/${room.id}`)}>Войти снова через PNK ID</a> : "Соединение с комнатой потеряно."}</p>}
     {error && <p className="error room-notice" role="alert">{error}</p>}
   </>;
-  const playerTools = <>
-    {!advertising && (ready || mediaError) && <button type="button" className="icon-button" aria-label="Перезагрузить плеер" title="Перезагрузить плеер" onClick={() => {
-      setFrameSource(playback?.source ?? room.source);
-      setRetry((value) => value + 1);
-    }}><Icon name="RefreshCwIcon" /></button>}
-  </>;
+
+  if (status === "room-expired") return <main className="center-layout"><div className="center-card">
+    <h1>Комната закрыта</h1><p>Комнаты доступны 7 дней с момента создания.</p>
+    <a className="button primary" href="/">Вернуться на главную</a>
+  </div></main>;
 
   return <div className="room-shell">
-    <Header user={profile} identityOrigin={identityOrigin} room roomTools={owner && <MediaPicker id="room-media" disabled={!online} onSelect={(value) => send("room:source", value)} />} />
+    <Header user={profile} identityOrigin={identityOrigin} room roomTools={<MediaPicker id="room-media" disabled={!online} onSelect={(value) => send("room:source", value)} />} />
     <main className="room-layout" id="main">
     <h1 className="visually-hidden">Комната просмотра</h1>
     <div className="room-grid">
@@ -384,7 +410,6 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
               <p>{mediaError ? "Видео не удалось загрузить" : "Загружаем видео…"}</p>
               {mediaError && <button className="button secondary" onClick={() => setRetry((value) => value + 1)}><Icon name="RefreshCwIcon" /> Повторить</button>}
             </div>}
-            <div className="player-toolbar">{playerTools}</div>
             {showPlay && <button className="icon-button player-start"
               onClick={needActivation ? activate : toggle} aria-label={needActivation ? "Присоединиться к просмотру" : "Смотреть вместе"}>
               <Icon name="Play" size={34} />
@@ -393,14 +418,14 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
             <div className="room-controls">
               <input className="room-seek" type="range" min="0" max={duration || 1} step=".1" value={seekTime}
                 style={{ "--seek-progress": `${100 * seekTime / (duration || 1)}%` } as CSSProperties}
-                disabled={!owner || !canControl || !duration}
+                disabled={!canControl || !duration}
                 aria-label="Позиция видео"
                 onChange={(event) => { seekValue.current = Number(event.target.value); setSeeking(seekValue.current); }}
                 onPointerUp={commitSeek} onKeyUp={commitSeek} onBlur={commitSeek}
                 onPointerCancel={() => { seekValue.current = null; setSeeking(null); }}
               />
               <div className="room-control-row">
-                {owner && playing && <button className="icon-button" onClick={toggle} disabled={!canControl} aria-label="Пауза для всех">
+                {playing && <button className="icon-button" onClick={toggle} disabled={!canControl} aria-label="Пауза для всех">
                   <Icon name="Pause" />
                 </button>}
                 <button className="icon-button" aria-label={muted ? "Включить звук" : "Выключить звук"} disabled={!ready || mediaError} onClick={() => changeVolume(volume || 1, !muted)}>
@@ -420,11 +445,10 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
         {embedded && <div className="room-embed-footer">
           <div className="room-embed-notices">
             {roomNotices}
-            {mediaError && <p className="room-notice" role="alert">Управление через площадку недоступно. Перезагрузите плеер, чтобы восстановить синхронизацию.</p>}
+            {mediaError && <p className="room-notice" role="alert">Плеер недоступен. Обновите страницу или выберите другое видео.</p>}
             {!mediaError && advertising && <p className="room-notice" role="status">Пропускайте рекламу кнопкой в плеере, когда она становится доступна.</p>}
-            {!mediaError && needActivation && !advertising && <p className="room-notice" role="status">Нажмите Play в плеере, чтобы присоединиться к просмотру.</p>}
+            {!mediaError && needActivation && !advertising && <p className="room-notice" role="status">Нажмите Play в плеере, чтобы разрешить запуск видео в этой вкладке.</p>}
           </div>
-          <div className="room-embed-tools">{playerTools}</div>
         </div>}
       </div>
       <aside className="room-sidebar" aria-label="Чат и настройки комнаты">

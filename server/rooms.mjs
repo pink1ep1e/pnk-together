@@ -1,5 +1,6 @@
 import { db } from "../lib/db.mjs";
 import { parseSource } from "../lib/media-source.mjs";
+import { roomExpiresAt } from "../lib/room-lifetime.mjs";
 import { getSession, sessionCookie } from "../lib/session.mjs";
 
 function playback(room) {
@@ -24,6 +25,15 @@ function validPosition(position) {
 }
 
 export function bindRooms(io) {
+  async function pauseEmptyRoom(roomId) {
+    if (io.sockets.adapter.rooms.get(roomId)?.size) return;
+    const room = await db.room.findUnique({ where: { id: roomId } });
+    if (!room?.playing || io.sockets.adapter.rooms.get(roomId)?.size) return;
+    const data = { playing: false, changedAt: new Date(), version: room.version + 1 };
+    const result = await db.room.updateMany({ where: { id: roomId, version: room.version }, data });
+    if (result.count) io.to(roomId).emit("room:playback", playback({ ...room, ...data }));
+  }
+
   async function people(roomId) {
     const clients = await io.in(roomId).fetchSockets();
     const members = new Map();
@@ -46,8 +56,11 @@ export function bindRooms(io) {
       if (!session) return next(new Error("auth"));
       const room = await db.room.findUnique({ where: { id: roomId } });
       if (!room) return next(new Error("room"));
+      const expiresAt = roomExpiresAt(room.createdAt);
+      if (expiresAt <= Date.now()) return next(new Error("room-expired"));
+      if (room.playing) await pauseEmptyRoom(roomId);
       const { id, name, isGuest } = session.user;
-      Object.assign(socket.data, { token, roomId, user: { id, name }, isGuest, owner: !isGuest && room.ownerId === id });
+      Object.assign(socket.data, { token, roomId, user: { id, name }, isGuest, expiresAt, owner: !isGuest && room.ownerId === id });
       next();
     } catch (error) {
       console.error("Room handshake failed", error);
@@ -56,15 +69,25 @@ export function bindRooms(io) {
   });
 
   io.on("connection", (socket) => {
-    const { roomId, user, owner, token, isGuest } = socket.data;
+    const { roomId, user, owner, token, isGuest, expiresAt } = socket.data;
     const personalRoom = `user:${user.id}`;
     const channel = io.to(roomId);
     socket.join(roomId);
     socket.join(personalRoom);
     let lastMessage = 0;
     let lastPosition = 0;
+    let lastCheckpoint = 0;
+    let checkpoint = Promise.resolve();
+
+    function expire() {
+      socket.emit("room:expired");
+      socket.disconnect(true);
+    }
+
+    const expiry = setTimeout(expire, Math.max(0, expiresAt - Date.now()));
 
     async function active() {
+      if (Date.now() >= expiresAt) { expire(); return false; }
       if (await getSession(token)) return socket.connected;
       socket.emit("session:expired");
       socket.disconnect(true);
@@ -75,15 +98,17 @@ export function bindRooms(io) {
     const sessionCheck = setInterval(() => active().catch(console.error), 30_000);
     const broadcastPeople = async () => channel.emit("room:people", await people(roomId));
     socket.on("disconnect", () => {
+      clearTimeout(expiry);
       clearInterval(sessionCheck);
       void broadcastPeople().catch(console.error);
+      void checkpoint.then(() => pauseEmptyRoom(roomId)).catch(console.error);
     });
 
     function handle(event, work) {
       socket.on(event, async (input, ack) => {
         if (typeof ack !== "function") return;
         try {
-          if (!await active()) return ack({ error: "Сессия истекла. Обновите комнату." });
+          if (!await active()) return ack({ error: Date.now() >= expiresAt ? "Срок жизни комнаты истёк." : "Сессия истекла. Обновите комнату." });
           ack(await work(input));
         } catch (error) {
           console.error(event, error);
@@ -122,16 +147,27 @@ export function bindRooms(io) {
     });
     socket.on("room:position", (input) => {
       const now = Date.now();
+      if (now >= expiresAt) { expire(); return; }
       if (now - lastPosition < 700 || typeof input?.sourceUrl !== "string" || input.sourceUrl.length > 2048
         || !validPosition(input.position) || typeof input.advertising !== "boolean") return;
       lastPosition = now;
       const watching = { sourceUrl: input.sourceUrl, position: input.position, advertising: input.advertising, updatedAt: now };
       socket.data.watching = watching;
       channel.volatile.emit("room:position", user.id, watching);
+      if (owner && input.playing === true && !input.advertising && Number.isInteger(input.version) && now - lastCheckpoint >= 2500) {
+        lastCheckpoint = now;
+        const sampledAt = new Date(now);
+        checkpoint = checkpoint.then(async () => {
+          if (!await getSession(token)) return;
+          await db.room.updateMany({
+            where: { id: roomId, version: input.version, playing: true, source: { path: ["url"], equals: input.sourceUrl }, changedAt: { lt: sampledAt } },
+            data: { position: input.position, changedAt: sampledAt },
+          });
+        }).catch(console.error);
+      }
     });
 
     handle("room:source", async (input) => {
-      if (!owner) return { error: "Видео управляет ведущий." };
       const source = typeof input === "string" ? parseSource(input.trim()) : null;
       if (!source) return { error: "Ссылка на это видео не поддерживается." };
       const room = await db.room.update({
@@ -159,11 +195,11 @@ export function bindRooms(io) {
     });
 
     handle("room:playback", async (input) => {
-      if (!owner) return { error: "Видео управляет ведущий." };
       if (!input || !["play", "pause", "seek", "ended"].includes(input.kind)
         || !Number.isInteger(input.version) || !validPosition(input.position)) return { error: "Неверная команда плеера." };
       const current = await db.room.findUniqueOrThrow({ where: { id: roomId } });
       if (input.version !== current.version) return { playback: playback(current) };
+      if (input.kind === "ended" && !owner) return { playback: playback(current) };
       const data = {
         playing: input.kind === "seek" ? current.playing : input.kind === "play",
         position: input.position,

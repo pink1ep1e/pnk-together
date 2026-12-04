@@ -4,6 +4,7 @@ export type Person = { id: string; name: string };
 export type AccountPerson = Person & { isGuest: boolean; email: string | null };
 export type WatchSample = { sourceUrl: string; position: number; advertising: boolean };
 export type WatchPosition = WatchSample & { updatedAt: number };
+export type WatchReport = WatchSample & { playing: boolean; version: number };
 export type RoomPerson = Person & { watching?: WatchPosition };
 export type Playback = { playing: boolean; position: number; changedAt: number; version: number };
 export type RoomPlayback = Playback & { source: Source };
