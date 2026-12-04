@@ -167,8 +167,7 @@ h1, h2, h3, p { margin: 0; }
 .player:has(.player-fullscreen-top) .player-toolbar { right: 58px; }
 .player .player-start { min-width: 76px; min-height: 76px; z-index: 1; border-radius: 50%; background: #11141c; box-shadow: 0 5px 20px #0005; }
 .player .player-start:hover { background: #242a36; }
-.player .player-start-embed, .player .player-start-vk-preview { min-width: 98px; min-height: 98px; }
-.player .player-start-vk-preview, .player .player-start-vk-preview:hover { background: transparent; box-shadow: none; }
+.player .player-start-embed { min-width: 100px; min-height: 100px; }
 .player-start svg { margin-left: 4px; }
 .room-controls { position: absolute; inset: auto 0 0; padding: 10px 12px 5px; background: linear-gradient(transparent, #050608ed); }
 .room-controls input { height: 32px; min-width: 0; margin: 0; accent-color: #478cff; cursor: pointer; }
@@ -257,7 +256,7 @@ h1, h2, h3, p { margin: 0; }
   .player:fullscreen { aspect-ratio: auto; }
   .room-grid-expanded { align-content: stretch; }
   .room-grid-expanded .player { aspect-ratio: auto; }
-  .player .player-start:not(.player-start-embed, .player-start-vk-preview) { min-width: 58px; min-height: 58px; }
+  .player .player-start:not(.player-start-embed) { min-width: 58px; min-height: 58px; }
   .player-start svg { width: 25px; height: 25px; }
   .room-sidebar { height: min(57svh, 460px); min-height: 310px; }
   .room-controls input.volume-range { display: none; }

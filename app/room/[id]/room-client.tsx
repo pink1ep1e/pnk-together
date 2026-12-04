@@ -311,9 +311,9 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
             {!advertising && ready && <button type="button" className="icon-button" aria-label="Перезагрузить плеер" title="Перезагрузить плеер" onClick={() => setRetry((value) => value + 1)}><Icon name="RefreshCwIcon" /></button>}
             <button type="button" className="icon-button player-sidebar-toggle" aria-pressed={showSidebar} aria-label={showSidebar ? "Скрыть чат" : "Показать чат"} title={showSidebar ? "Скрыть чат" : "Показать чат"} onClick={() => setShowSidebar((visible) => !visible)}><Icon name="MessageIcon" /></button>
           </div>
-          {showPlay && <button className={`icon-button player-start${vkPreview ? " player-start-vk-preview" : provider !== "file" ? " player-start-embed" : ""}`}
+          {showPlay && <button className={`icon-button player-start${provider !== "file" ? " player-start-embed" : ""}`}
             onClick={needActivation ? activate : toggle} aria-label={needActivation ? "Присоединиться к просмотру" : "Смотреть вместе"}>
-            {!vkPreview && <Icon name="Play" size={34} />}
+            <Icon name="Play" size={34} />
           </button>}
           <div className="room-notices">
             {status !== "online" && <p className="room-notice" role="status">{status === "connecting" ? "Подключаемся к комнате…" :
