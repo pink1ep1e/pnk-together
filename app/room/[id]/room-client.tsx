@@ -385,8 +385,9 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
   </>;
 
   return <div className="room-shell">
-    <Header user={user} roomTitle={room.title} roomTools={owner && <MediaPicker id="room-media" disabled={!online} onSelect={(value) => send("room:source", value)} />} />
+    <Header user={user} room roomTools={owner && <MediaPicker id="room-media" disabled={!online} onSelect={(value) => send("room:source", value)} />} />
     <main className="room-layout" id="main">
+    <h1 className="visually-hidden">Комната просмотра</h1>
     <div className={`room-grid${showSidebar ? "" : " room-grid-expanded"}`}>
       <div className={`room-video${embedded ? " room-video-embed" : ""}`}>
         <div className="player" ref={fullscreen}>

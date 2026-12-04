@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { appOrigin, callbackUrl, cookieOptions, idOrigin, returnPath } from "@/lib/config";
+import { appOrigin, callbackUrl, cookieOptions, idOrigin, returnPath, ssoEnabled, ssoGuardAge, ssoGuardCookie } from "@/lib/config";
 
 export function GET(req: NextRequest) {
   if (!process.env.PNK_ID_CLIENT_SECRET) {
@@ -8,13 +8,19 @@ export function GET(req: NextRequest) {
   }
   const state = randomBytes(32).toString("base64url");
   const next = returnPath(req.nextUrl.searchParams.get("next"));
-  const target = new URL("/login", idOrigin);
+  const silent = req.nextUrl.searchParams.get("prompt") === "none";
+  if (silent && (!ssoEnabled || req.cookies.has(ssoGuardCookie))) {
+    return NextResponse.redirect(new URL(next, appOrigin));
+  }
+  const target = new URL(ssoEnabled ? "/v1/sso" : "/login", idOrigin);
   const continuation = new URL("/api/auth/continue", idOrigin);
   continuation.search = new URLSearchParams({ service: "together", redirect_uri: callbackUrl, state }).toString();
-  target.search = new URLSearchParams({
+  target.search = ssoEnabled ? continuation.search : new URLSearchParams({
     service: "together", state, next: continuation.pathname + continuation.search,
   }).toString();
+  if (silent) target.searchParams.set("prompt", "none");
   const res = NextResponse.redirect(target);
   res.cookies.set(`together_oauth_${state}`, next, { ...cookieOptions, maxAge: 20 * 60 });
+  if (silent) res.cookies.set(ssoGuardCookie, "1", { ...cookieOptions, maxAge: ssoGuardAge });
   return res;
 }

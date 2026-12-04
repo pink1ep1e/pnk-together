@@ -1,4 +1,5 @@
-import { currentUser } from "@/lib/auth";
+import { redirect } from "next/navigation";
+import { canAutoSignIn, currentUser } from "@/lib/auth";
 import { Header } from "@/components/header";
 import { Icon } from "@/components/icon";
 import { loginHref } from "@/lib/config";
@@ -35,6 +36,7 @@ function RoomPreview() {
 
 export default async function Landing({ searchParams }: { searchParams: Promise<{ auth?: string }> }) {
   const [user, { auth }] = await Promise.all([currentUser(), searchParams]);
+  if (!user && !auth && await canAutoSignIn()) redirect(loginHref("/", true));
   const createHref = user ? "/create" : loginHref("/create");
   return <>
     <Header user={user} landing />

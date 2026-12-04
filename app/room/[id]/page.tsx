@@ -1,5 +1,5 @@
-import { notFound } from "next/navigation";
-import { currentUser } from "@/lib/auth";
+import { notFound, redirect } from "next/navigation";
+import { canAutoSignIn, currentUser } from "@/lib/auth";
 import { db } from "@/lib/db.mjs";
 import { loginHref } from "@/lib/config";
 import type { Source } from "@/lib/media";
@@ -14,6 +14,7 @@ export default async function RoomPage({ params }: { params: Promise<{ id: strin
   if (!/^[\w-]{24}$/.test(id)) notFound();
   const next = `/room/${id}`;
   const user = await currentUser();
+  if (!user && await canAutoSignIn()) redirect(loginHref(next, true));
   if (!user) return <><Header user={null} next={next} />
     <main id="main" className="center-layout"><div className="center-card invite-card">
       <span className="step-icon"><Icon name="UsersIcon" size={24} /></span>

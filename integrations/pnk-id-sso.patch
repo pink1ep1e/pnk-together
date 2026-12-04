@@ -1,0 +1,92 @@
+diff --git a/src/app/v1/sso/route.ts b/src/app/v1/sso/route.ts
+new file mode 100644
+--- /dev/null
++++ b/src/app/v1/sso/route.ts
+@@ -0,0 +1,87 @@
++import { createHash } from "node:crypto";
++import { NextRequest, NextResponse } from "next/server";
++import { prisma } from "@/lib/db";
++import { getAuthFromRequest } from "@/lib/auth";
++import { isAccountRestricted } from "@/lib/account-status";
++import { parseJsonArray, randomToken, toJsonArray } from "@/lib/crypto";
++import { resolveServiceBrand } from "@/lib/services";
++import { isPassableOAuthState } from "@/lib/oauth-state";
++
++const accountFields = { id: true, deletedAt: true, status: true, blockedAt: true, bannedUntil: true } as const;
++
++async function browserAccount(req: NextRequest) {
++  const refresh = req.cookies.get("pnk_id_refresh")?.value;
++  if (refresh) {
++    if (!/^[\w-]{43}$/.test(refresh)) return null;
++    // Inspect the current browser session without consuming its refresh token.
++    // The ID app may be refreshing it concurrently in a different tab.
++    const session = await prisma.session.findUnique({
++      where: { refreshHash: createHash("sha256").update(refresh).digest("hex") },
++      select: { expiresAt: true, revokedAt: true, user: { select: accountFields } },
++    });
++    if (!session || session.revokedAt || session.expiresAt <= new Date()) return null;
++    return session.user;
++  }
++  const auth = await getAuthFromRequest(req);
++  return auth ? prisma.user.findUnique({ where: { id: auth.user.id }, select: accountFields }) : null;
++}
++
++function redirect(target: URL) {
++  const response = NextResponse.redirect(target);
++  response.headers.set("Cache-Control", "no-store");
++  response.headers.set("Referrer-Policy", "no-referrer");
++  return response;
++}
++
++export async function GET(req: NextRequest) {
++  const query = req.nextUrl.searchParams;
++  const service = query.get("service");
++  const requested = query.get("redirect_uri");
++  const state = query.get("state");
++  const challenge = query.get("code_challenge");
++  const silent = query.get("prompt") === "none";
++  if ((service !== "mail" && service !== "together") || !requested || !state || !isPassableOAuthState(state)
++    || (service === "mail" && !/^[\w-]{43}$/.test(challenge ?? ""))) {
++    return NextResponse.json({ error: "invalid_request" }, { status: 400 });
++  }
++
++  const brand = resolveServiceBrand(service);
++  const client = await prisma.oAuthClient.findUnique({ where: { clientId: brand.oauthClientId } });
++  if (!client?.active || !client.trusted || !parseJsonArray(client.redirectUris).includes(requested)) {
++    return NextResponse.json({ error: "invalid_redirect" }, { status: 400 });
++  }
++  const callback = new URL(requested);
++  callback.searchParams.set("state", state);
++  const account = await browserAccount(req);
++  if (!account || isAccountRestricted(account)) {
++    if (silent) {
++      callback.searchParams.set("error", "login_required");
++      return redirect(callback);
++    }
++    const origin = process.env.APP_URL || req.url;
++    if (account) return redirect(new URL("/blocked", origin));
++    const continuation = new URLSearchParams({ service, redirect_uri: requested, state });
++    const target = new URL("/login", origin);
++    target.search = new URLSearchParams({ service, state, next: `/api/auth/continue?${continuation}` }).toString();
++    return redirect(target);
++  }
++
++  const scopes = parseJsonArray(client.scopes);
++  const code = randomToken(32);
++  await prisma.$transaction([
++    prisma.appConsent.upsert({
++      where: { userId_clientId: { userId: account.id, clientId: client.id } },
++      create: { userId: account.id, clientId: client.id, scopes: toJsonArray(scopes) },
++      update: { scopes: toJsonArray(scopes), revokedAt: null },
++    }),
++    prisma.authCode.create({
++      data: {
++        code, userId: account.id, clientId: client.id, redirectUri: requested, scopes: toJsonArray(scopes),
++        ...(challenge ? { codeChallenge: challenge, codeChallengeMethod: "S256" } : {}),
++        expiresAt: new Date(Date.now() + 5 * 60 * 1000),
++      },
++    }),
++  ]);
++  callback.searchParams.set("code", code);
++  return redirect(callback);
++}

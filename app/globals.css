@@ -130,8 +130,6 @@ h1, h2, h3, p { margin: 0; }
 .site-header-room { border: 0; }
 .site-header-room .header-inner { width: auto; margin-inline: 0; padding-inline: clamp(12px, 1.4vw, 26px); min-height: 76px; gap: 12px; }
 .site-header-room .account { margin-left: auto; }
-.header-room-title { min-width: 0; width: min(28vw, 420px); padding: 10px 15px; background: var(--surface); border-radius: 14px; font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.site-header-room .header-inner:has(.media-picker) .header-room-title { width: auto; max-width: 220px; }
 .site-header-room .media-picker { flex: 1 1 240px; max-width: 490px; }
 .media-picker { position: relative; min-width: 0; }
 .media-picker-field { display: flex; align-items: center; padding-right: 4px; background: var(--surface); border-radius: 14px; }
@@ -249,8 +247,6 @@ h1, h2, h3, p { margin: 0; }
   .site-header-room .header-inner { min-height: 64px; }
   .site-header-room .header-inner:has(.media-picker) { flex-wrap: wrap; padding-bottom: 6px; gap: 4px 8px; }
   .site-header-room .media-picker { order: 1; flex-basis: 100%; max-width: none; }
-  .site-header-room .brand span { display: none; }
-  .header-room-title { width: auto; padding: 8px 10px; }
   .room-layout { padding: 4px 8px 8px; }
   .room-grid { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .room-video { min-height: 0; }

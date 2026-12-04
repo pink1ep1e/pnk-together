@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { appOrigin, callbackUrl, clientId, cookieOptions, idInternal, returnPath } from "@/lib/config";
+import { appOrigin, callbackUrl, clientId, cookieOptions, idInternal, returnPath, ssoGuardAge, ssoGuardCookie } from "@/lib/config";
 import { db } from "@/lib/db.mjs";
 import { createSession, digest, sessionAge, sessionCookie } from "@/lib/session.mjs";
 
@@ -11,6 +11,12 @@ export async function GET(req: NextRequest) {
   const failure = NextResponse.redirect(new URL("/?auth=failed", appOrigin));
   if (!next) return failure;
   failure.cookies.set(stateCookie, "", { ...cookieOptions, maxAge: 0 });
+  if (!code && req.nextUrl.searchParams.get("error") === "login_required") {
+    const guest = NextResponse.redirect(new URL(returnPath(next), appOrigin));
+    guest.cookies.set(stateCookie, "", { ...cookieOptions, maxAge: 0 });
+    guest.cookies.set(ssoGuardCookie, "1", { ...cookieOptions, maxAge: ssoGuardAge });
+    return guest;
+  }
   const secret = process.env.PNK_ID_CLIENT_SECRET;
   if (!code || !secret) return failure;
 
@@ -51,6 +57,7 @@ export async function GET(req: NextRequest) {
     if (previous) await db.session.deleteMany({ where: { hash: digest(previous) } });
     const res = NextResponse.redirect(new URL(returnPath(next), appOrigin));
     res.cookies.set(stateCookie, "", { ...cookieOptions, maxAge: 0 });
+    res.cookies.set(ssoGuardCookie, "", { ...cookieOptions, maxAge: 0 });
     res.cookies.set(sessionCookie, session, { ...cookieOptions, maxAge: sessionAge });
     return res;
   } catch (error) {

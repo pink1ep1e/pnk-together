@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { appOrigin, cookieOptions } from "@/lib/config";
+import { appOrigin, cookieOptions, ssoGuardCookie } from "@/lib/config";
 import { db } from "@/lib/db.mjs";
 import { digest, sessionCookie } from "@/lib/session.mjs";
 
@@ -11,5 +11,6 @@ export async function POST(req: NextRequest) {
   if (token) await db.session.deleteMany({ where: { hash: digest(token) } });
   const res = NextResponse.redirect(new URL("/", appOrigin), 303);
   res.cookies.set(sessionCookie, "", { ...cookieOptions, maxAge: 0 });
+  res.cookies.set(ssoGuardCookie, "1", cookieOptions);
   return res;
 }

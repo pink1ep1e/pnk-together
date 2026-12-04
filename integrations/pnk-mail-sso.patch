@@ -1,0 +1,235 @@
+diff --git a/app/api/auth/callback/pnk-id/route.ts b/app/api/auth/callback/pnk-id/route.ts
+index 030c442..d6be7c6 100644
+--- a/app/api/auth/callback/pnk-id/route.ts
++++ b/app/api/auth/callback/pnk-id/route.ts
+@@ -9,6 +9,7 @@ import {
+   getServerPnkIdUrl,
+ } from "@/lib/id-auth";
+ import { getMailClientSecret } from "@/lib/mail-secrets";
++import { MAIL_SSO_GUARD, MAIL_SSO_GUARD_AGE, mailSsoVerifierCookie } from "@/lib/sso";
+ import {
+   applyActiveCookies,
+   applyActiveCookiesMinimal,
+@@ -35,11 +36,12 @@ function redirectUri(req: NextRequest) {
+   return `${origin}/api/auth/callback/pnk-id`;
+ }
+ 
+-function clearStateCookie(res: NextResponse) {
++function clearStateCookie(res: NextResponse, state: string | null) {
+   res.cookies.set(OAUTH_STATE_COOKIE, "", {
+     ...sessionCookieOptions(0),
+     maxAge: 0,
+   });
++  if (state) res.cookies.set(mailSsoVerifierCookie(state), "", sessionCookieOptions(0));
+ }
+ 
+ async function fetchJson(
+@@ -111,6 +113,14 @@ export async function GET(req: NextRequest) {
+   const origin =
+     process.env.NEXT_PUBLIC_MAIL_URL?.replace(/\/$/, "") ||
+     req.nextUrl.origin;
++  const expected = req.cookies.get(OAUTH_STATE_COOKIE)?.value;
++  const verifier = state ? req.cookies.get(mailSsoVerifierCookie(state))?.value : undefined;
++  if (err === "login_required" && state && verifier && verifyOAuthState(state, STATE_MAX_AGE_MS)) {
++    const res = NextResponse.redirect(new URL("/", origin));
++    clearStateCookie(res, state);
++    res.cookies.set(MAIL_SSO_GUARD, "1", sessionCookieOptions(MAIL_SSO_GUARD_AGE));
++    return res;
++  }
+ 
+   if (err || !code) {
+     return NextResponse.redirect(`${origin}/?error=auth`);
+@@ -130,17 +140,16 @@ export async function GET(req: NextRequest) {
+     });
+   }
+ 
+-  const expected = req.cookies.get(OAUTH_STATE_COOKIE)?.value;
+-  if (!stateOk(expected, state)) {
++  if (verifier ? !verifyOAuthState(state, STATE_MAX_AGE_MS) : !stateOk(expected, state)) {
+     const res = NextResponse.redirect(`${origin}/?error=state`);
+-    clearStateCookie(res);
++    clearStateCookie(res, state);
+     return res;
+   }
+ 
+   const secret = clientSecret();
+   if (!secret) {
+     const res = NextResponse.redirect(`${origin}/?error=config`);
+-    clearStateCookie(res);
++    clearStateCookie(res, state);
+     return res;
+   }
+ 
+@@ -174,6 +183,7 @@ export async function GET(req: NextRequest) {
+             redirect_uri: redirectUri(req),
+             client_id: PNK_ID_CLIENT_ID,
+             client_secret: secret,
++            ...(verifier ? { code_verifier: verifier } : {}),
+           }),
+         });
+         tokenStatus = r.status;
+@@ -193,7 +203,7 @@ export async function GET(req: NextRequest) {
+         tried: bases,
+       });
+       const res = NextResponse.redirect(`${origin}/?error=token`);
+-      clearStateCookie(res);
++      clearStateCookie(res, state);
+       return res;
+     }
+ 
+@@ -219,7 +229,7 @@ export async function GET(req: NextRequest) {
+       ) {
+         const blocked = `${PNK_ID_URL}/blocked`;
+         const res = NextResponse.redirect(blocked);
+-        clearStateCookie(res);
++        clearStateCookie(res, state);
+         return res;
+       }
+       if (uj?.ok && uj.data) {
+@@ -271,7 +281,8 @@ export async function GET(req: NextRequest) {
+         console.error("[auth/callback] minimal cookies failed", e2);
+       }
+     }
+-    clearStateCookie(res);
++    clearStateCookie(res, state);
++    res.cookies.set(MAIL_SSO_GUARD, "", sessionCookieOptions(0));
+     return res;
+   } catch (e) {
+     const aborted =
+@@ -281,7 +292,7 @@ export async function GET(req: NextRequest) {
+     const res = NextResponse.redirect(
+       `${origin}/?error=${aborted ? "id_timeout" : "auth"}`,
+     );
+-    clearStateCookie(res);
++    clearStateCookie(res, state);
+     return res;
+   }
+ }
+diff --git a/app/api/auth/logout/route.ts b/app/api/auth/logout/route.ts
+index f5a9e55..0d24431 100644
+--- a/app/api/auth/logout/route.ts
++++ b/app/api/auth/logout/route.ts
+@@ -1,9 +1,11 @@
+ import { NextResponse } from "next/server";
+-import { clearAuthCookies, readVault } from "@/lib/mail-session";
++import { clearAuthCookies, readVault, sessionCookieOptions } from "@/lib/mail-session";
++import { MAIL_SSO_GUARD } from "@/lib/sso";
+ 
+ export async function POST() {
+   const vault = await readVault();
+   const res = NextResponse.json({ ok: true });
+   clearAuthCookies(res, vault);
++  res.cookies.set(MAIL_SSO_GUARD, "1", { ...sessionCookieOptions(0), maxAge: undefined });
+   return res;
+ }
+diff --git a/app/api/auth/start/route.ts b/app/api/auth/start/route.ts
+index 8ffe248..c86c943 100644
+--- a/app/api/auth/start/route.ts
++++ b/app/api/auth/start/route.ts
+@@ -1,7 +1,9 @@
++import { createHash, randomBytes } from "node:crypto";
+ import { NextRequest, NextResponse } from "next/server";
+ import { createOAuthState, OAUTH_STATE_COOKIE } from "@/lib/cookie-crypto";
+-import { idLoginUrl, idRegisterUrl } from "@/lib/id-auth";
++import { idLoginUrl, idRegisterUrl, MAIL_OAUTH_REDIRECT, mailCallbackPath, PNK_ID_URL } from "@/lib/id-auth";
+ import { sessionCookieOptions } from "@/lib/mail-session";
++import { MAIL_SSO_GUARD, MAIL_SSO_GUARD_AGE, mailSsoEnabled, mailSsoVerifierCookie } from "@/lib/sso";
+ 
+ /**
+  * Sets OAuth state cookie then redirects to pnk-id login/register.
+@@ -15,6 +17,31 @@ export async function GET(req: NextRequest) {
+   const next = req.nextUrl.searchParams.get("next") || undefined;
+   const embed = req.nextUrl.searchParams.get("embed") === "1";
+   const state = createOAuthState();
++  const silent = req.nextUrl.searchParams.get("prompt") === "none";
++  const sso = mailSsoEnabled && kind === "login" && mode !== "add" && !embed && !next;
++  if (silent && (!sso || req.cookies.has(MAIL_SSO_GUARD))) {
++    return NextResponse.redirect(new URL("/", MAIL_OAUTH_REDIRECT));
++  }
++  if (sso) {
++    const origin = new URL(MAIL_OAUTH_REDIRECT);
++    if (req.headers.get("host") === `www.${origin.host}`) {
++      return NextResponse.redirect(new URL(req.nextUrl.pathname + req.nextUrl.search, origin), 302);
++    }
++    const verifier = randomBytes(32).toString("base64url");
++    const target = new URL("/v1/sso", PNK_ID_URL);
++    target.search = new URLSearchParams({
++      service: "mail", state, redirect_uri: new URL(mailCallbackPath(), MAIL_OAUTH_REDIRECT).href,
++      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
++    }).toString();
++    if (silent) target.searchParams.set("prompt", "none");
++    const res = NextResponse.redirect(target, 302);
++    res.headers.set("Cache-Control", "no-store");
++    const options = { ...sessionCookieOptions(4 * 60 * 60), sameSite: "lax" as const };
++    res.cookies.set(OAUTH_STATE_COOKIE, state, options);
++    res.cookies.set(mailSsoVerifierCookie(state), verifier, options);
++    if (silent) res.cookies.set(MAIL_SSO_GUARD, "1", sessionCookieOptions(MAIL_SSO_GUARD_AGE));
++    return res;
++  }
+ 
+   let target =
+     kind === "register" ? idRegisterUrl(next) : idLoginUrl(next);
+diff --git a/app/page.tsx b/app/page.tsx
+index 98cf9db..3b6db5c 100644
+--- a/app/page.tsx
++++ b/app/page.tsx
+@@ -1,4 +1,6 @@
+ import type { Metadata } from "next";
++import { cookies } from "next/headers";
++import { redirect } from "next/navigation";
+ import LandingPage from "@/components/shared/landing";
+ import { JsonLd } from "@/components/shared/json-ld";
+ import {
+@@ -11,6 +13,8 @@ import {
+   websiteJsonLd,
+ } from "@/lib/seo";
+ import { DEFAULT_DESCRIPTION, SITE_NAME } from "@/lib/site";
++import { readVault } from "@/lib/mail-session";
++import { MAIL_SSO_GUARD, mailSsoEnabled } from "@/lib/sso";
+ 
+ export const metadata: Metadata = buildPageMetadata({
+   title: SITE_NAME,
+@@ -18,7 +22,14 @@ export const metadata: Metadata = buildPageMetadata({
+   path: "/",
+ });
+ 
+-export default function Home() {
++export default async function Home({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
++  if (mailSsoEnabled) {
++    const [cookieJar, vault, query] = await Promise.all([cookies(), readVault(), searchParams]);
++    if (!query.error) {
++      if (vault?.accounts[vault.activeId]) redirect("/mail");
++      if (!cookieJar.has(MAIL_SSO_GUARD)) redirect("/api/auth/start?kind=login&prompt=none");
++    }
++  }
+   return (
+     <>
+       <JsonLd
+diff --git a/lib/sso.ts b/lib/sso.ts
+new file mode 100644
+index 0000000..e0b972b
+--- /dev/null
++++ b/lib/sso.ts
+@@ -0,0 +1,10 @@
++import { createHash } from "node:crypto";
++
++export const MAIL_SSO_GUARD = "pnk_mail_sso_guard";
++export const MAIL_SSO_GUARD_AGE = 120;
++export const mailSsoEnabled = process.env.PNK_ID_ENABLE_SSO === "1";
++
++export function mailSsoVerifierCookie(state: string) {
++  const key = createHash("sha256").update(state).digest("base64url").slice(0, 22);
++  return `pnk_mail_sso_${key}`;
++}
+diff --git a/next.config.ts b/next.config.ts
+index 19dce0c..f2eecfc 100644
+--- a/next.config.ts
++++ b/next.config.ts
+@@ -5,6 +5,7 @@ const idOrigin =
+   "http://localhost:3100";
+ 
+ const nextConfig: NextConfig = {
++  assetPrefix: process.env.PNK_MAIL_SSO_ASSETS || undefined,
+   // standalone только для Docker (DOCKER=1). Под PM2 — обычный `next start`.
+   ...(process.env.DOCKER === "1" ? { output: "standalone" as const } : {}),
+   async headers() {

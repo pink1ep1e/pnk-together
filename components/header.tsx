@@ -4,12 +4,11 @@ import { Icon } from "./icon";
 import { loginHref } from "@/lib/config";
 import type { Person } from "@/lib/room";
 
-export function Header({ user, next, landing = false, roomTitle, roomTools }: { user: Person | null; next?: string; landing?: boolean; roomTitle?: string; roomTools?: ReactNode }) {
-  return <header className={`site-header${landing ? " site-header-landing nav" : ""}${roomTitle ? " site-header-room" : ""}`}>
+export function Header({ user, next, landing = false, room = false, roomTools }: { user: Person | null; next?: string; landing?: boolean; room?: boolean; roomTools?: ReactNode }) {
+  return <header className={`site-header${landing ? " site-header-landing nav" : ""}${room ? " site-header-room" : ""}`}>
     <a className="skip" href="#main">К содержимому</a>
     <div className="header-inner wrap">
-      <Brand />
-      {roomTitle && <h1 className="header-room-title" title={roomTitle}>{roomTitle}</h1>}
+      <Brand iconOnly={room} />
       {roomTools}
       {landing && <nav aria-label="Навигация"><a href="#how">Как это работает</a></nav>}
       {user ? <div className="account">
