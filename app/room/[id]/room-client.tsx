@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Form
 import { Icon } from "@/components/icon";
 import { Header } from "@/components/header";
 import { MediaPicker } from "@/components/media-picker";
+import { Avatar } from "@/components/avatar";
+import { RoomAttendees } from "@/components/room-attendees";
 import { loginHref } from "@/lib/config";
 import { providers } from "@/lib/media";
 import { attachPlayer, type Player } from "@/lib/player";
@@ -19,7 +21,7 @@ function formatTime(seconds: number) {
 
 const chatTime = new Intl.DateTimeFormat("ru", { hour: "2-digit", minute: "2-digit" });
 
-export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
+export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; user: Person; identityOrigin: string }) {
   const { playback, messages, people, status, error, send, sharePosition, clock, epoch } = useRoom(room.id);
   const owner = room.ownerId === user.id;
   const { provider, url } = playback?.source ?? room.source;
@@ -54,7 +56,7 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
   const [muted, setMuted] = useState(false);
   const [seeking, setSeeking] = useState<number | null>(null);
   const seekValue = useRef<number | null>(null);
-  const [tab, setTab] = useState<"chat" | "people">("chat");
+  const [tab, setTab] = useState<"chat" | "settings">("chat");
   const [showSidebar, setShowSidebar] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [draft, setDraft] = useState("");
@@ -385,7 +387,7 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
   </>;
 
   return <div className="room-shell">
-    <Header user={user} room roomTools={owner && <MediaPicker id="room-media" disabled={!online} onSelect={(value) => send("room:source", value)} />} />
+    <Header user={user} identityOrigin={identityOrigin} room roomTools={owner && <MediaPicker id="room-media" disabled={!online} onSelect={(value) => send("room:source", value)} />} />
     <main className="room-layout" id="main">
     <h1 className="visually-hidden">Комната просмотра</h1>
     <div className={`room-grid${showSidebar ? "" : " room-grid-expanded"}`}>
@@ -441,40 +443,49 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
           <div className="room-embed-tools">{playerTools}</div>
         </div>}
       </div>
-      {showSidebar && <aside className="room-sidebar" aria-label="Чат и участники">
-        <div className="room-attendees">
-          <button type="button" className="icon-button invite-button" aria-label={copied ? "Ссылка скопирована" : "Пригласить"} title={copied ? "Ссылка скопирована" : "Пригласить"} onClick={copyInvite}><Icon name={copied ? "CheckIcon" : "PlusIcon"} size={21} /></button>
-          <span className="visually-hidden" role="status">{copied && "Ссылка скопирована"}</span>
-          <div className="room-attendee-list" aria-label="Участники онлайн">
-            {people.map((person) => <button type="button" className="icon-button room-attendee" key={person.id} aria-label={`${person.name}, ${viewingLabel(person)}`} title={person.name} onClick={() => setTab("people")}>
-              <span>{person.name[0]?.toUpperCase()}</span><span className="room-attendee-time">{viewingLabel(person)}</span>
-            </button>)}
-          </div>
-        </div>
+      {showSidebar && <aside className="room-sidebar" aria-label="Чат и настройки комнаты">
+        <RoomAttendees people={people} identityOrigin={identityOrigin} viewingLabel={viewingLabel}
+          copied={copied} onInvite={copyInvite} onOpenSettings={() => setTab("settings")} />
         {showInvite && <div className="invite-fallback">
-          <label className="visually-hidden" htmlFor="invite-link">Ссылка для друзей</label>
-          <input id="invite-link" ref={inviteUrl} readOnly value={window.location.origin + `/room/${room.id}`} onFocus={(event) => event.target.select()} />
+          <div className="id-field">
+            <input id="invite-link" ref={inviteUrl} readOnly value={window.location.origin + `/room/${room.id}`} onFocus={(event) => event.target.select()} />
+            <label htmlFor="invite-link">Ссылка для друзей</label>
+          </div>
           <button className="icon-button" aria-label="Закрыть ссылку" onClick={() => setShowInvite(false)}><Icon name="XIcon" /></button>
         </div>}
-        <div className="room-tabs">
+        <div className="room-tabs" data-active={tab}>
           <button type="button" aria-pressed={tab === "chat"} onClick={() => setTab("chat")}><Icon name="MessageIcon" size={16} /> Чат</button>
-          <button type="button" aria-pressed={tab === "people"} onClick={() => setTab("people")}><Icon name="UsersIcon" size={16} /> Участники <span>{people.length}</span></button>
+          <button type="button" aria-pressed={tab === "settings"} onClick={() => setTab("settings")}><Icon name="SettingsIcon" size={16} /> Настройки</button>
         </div>
         {tab === "chat" ? <>
           <div className="chat-log" ref={chatLog} role="log" aria-label="Сообщения">
             {!messages.length && <div className="chat-empty"><Icon name="MessageIcon" size={27} /><p>В чате пока тихо</p><span>Напишите первое сообщение.</span></div>}
             {messages.map((item) => <div className={`chat-message${item.author.id === user.id ? " own-message" : ""}`} key={item.id}>
-              <span className="avatar">{item.author.name[0]?.toUpperCase()}</span>
+              <Avatar person={item.author} identityOrigin={identityOrigin} />
               <div><div className="chat-message-head"><span className="chat-name">{item.author.name}</span><time dateTime={item.createdAt}>{chatTime.format(new Date(item.createdAt))}</time></div><p>{item.text}</p></div>
             </div>)}
           </div>
           <form className="chat-compose" onSubmit={sendMessage}>
-            <input aria-label="Сообщение" placeholder="Написать сообщение…" maxLength={1000} value={draft} onChange={(event) => setDraft(event.target.value)} />
+            <div className="id-field">
+              <input id="room-message" aria-label="Сообщение" placeholder=" " maxLength={1000} value={draft} onChange={(event) => setDraft(event.target.value)} />
+              <label htmlFor="room-message">Написать сообщение…</label>
+            </div>
             <button type="submit" className="button primary" disabled={!draft.trim() || !online || sending}><Icon name="SendIcon" /> Отправить</button>
           </form>
-        </> : <div className="participants">
-          <p className="room-source">{providers[provider]} · {owner ? "Вы ведущий" : "Видео управляет ведущий"}</p>
-          {people.map((person) => <div className="participant" key={person.id}><span className="avatar">{person.name[0]?.toUpperCase()}</span><span className="role-label room-attendee-time">{viewingLabel(person)}</span><strong>{person.name}</strong>{person.id === room.ownerId && <span className="role-label">Ведущий</span>}</div>)}
+        </> : <div className="room-settings">
+          <section aria-label="Настройки комнаты" className="room-settings-card">
+            <p className="room-source">{providers[provider]} · {owner ? "Вы ведущий" : "Видео управляет ведущий"}</p>
+            <button type="button" className="room-settings-action" onClick={copyInvite}><Icon name={copied ? "CheckIcon" : "CopyIcon"} /> {copied ? "Ссылка скопирована" : "Скопировать приглашение"}</button>
+            <button type="button" className="room-settings-action" onClick={() => setShowSidebar(false)}><Icon name="MessageIcon" /> Скрыть боковую панель</button>
+          </section>
+          <section aria-label="Участники комнаты" className="room-settings-card">
+            <h2>Участники <span>{people.length}</span></h2>
+            {people.map((person) => <div className="participant" key={person.id}>
+              <Avatar person={person} identityOrigin={identityOrigin} />
+              <div className="participant-name"><strong>{person.name}</strong>{person.id === room.ownerId && <span className="role-label">Ведущий</span>}</div>
+              <span className="participant-time">{viewingLabel(person)}</span>
+            </div>)}
+          </section>
         </div>}
       </aside>}
     </div>

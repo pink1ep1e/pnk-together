@@ -83,8 +83,8 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
         input.current?.focus();
       }
     }}>
-    <div className="media-picker-field">
-      <input ref={input} id={id} type="text" aria-label="Название фильма или ссылка на видео" placeholder="Название фильма или ссылка" maxLength={2048}
+    <div className="media-picker-field id-field">
+      <input ref={input} id={id} type="text" aria-label="Название фильма или ссылка на видео" placeholder=" " maxLength={2048}
         autoComplete="off" disabled={saving} value={value}
         onChange={(event) => {
           request.current?.abort();
@@ -101,6 +101,7 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
             void submit();
           }
         }} />
+      <label htmlFor={id}>Название фильма или ссылка</label>
       <button type="button" className="icon-button" disabled={disabled || busy || saving || !value.trim() || Boolean(selected.current)}
         onClick={() => void submit()} aria-label={direct ? "Загрузить видео" : "Найти видео"} title={direct ? "Загрузить видео" : "Найти видео"}>
         <Icon name={direct ? "Link2Icon" : "SearchIcon"} />

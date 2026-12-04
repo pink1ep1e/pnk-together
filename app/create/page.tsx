@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { currentUser } from "@/lib/auth";
-import { loginHref } from "@/lib/config";
+import { idOrigin, loginHref } from "@/lib/config";
 import { Header } from "@/components/header";
 import { CreateForm } from "./form";
 
@@ -10,7 +10,7 @@ export default async function CreatePage() {
   const user = await currentUser();
   if (!user) redirect(loginHref("/create"));
   return <>
-    <Header user={user} />
+    <Header user={user} identityOrigin={idOrigin} />
     <main id="main" className="center-layout">
       <div className="center-card">
         <h1>Новая комната</h1>

@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { canAutoSignIn, currentUser } from "@/lib/auth";
 import { db } from "@/lib/db.mjs";
-import { loginHref } from "@/lib/config";
+import { idOrigin, loginHref } from "@/lib/config";
 import type { Source } from "@/lib/media";
 import { Header } from "@/components/header";
 import { Icon } from "@/components/icon";
@@ -15,7 +15,7 @@ export default async function RoomPage({ params }: { params: Promise<{ id: strin
   const next = `/room/${id}`;
   const user = await currentUser();
   if (!user && await canAutoSignIn()) redirect(loginHref(next, true));
-  if (!user) return <><Header user={null} next={next} />
+  if (!user) return <><Header user={null} identityOrigin={idOrigin} next={next} />
     <main id="main" className="center-layout"><div className="center-card invite-card">
       <span className="step-icon"><Icon name="UsersIcon" size={24} /></span>
       <h1>Вас пригласили</h1>
@@ -27,5 +27,5 @@ export default async function RoomPage({ params }: { params: Promise<{ id: strin
     where: { id }, select: { id: true, title: true, ownerId: true, source: true },
   });
   if (!record) notFound();
-  return <RoomClient room={{ ...record, source: record.source as Source }} user={user} />;
+  return <RoomClient room={{ ...record, source: record.source as Source }} user={user} identityOrigin={idOrigin} />;
 }

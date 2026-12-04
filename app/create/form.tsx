@@ -10,7 +10,6 @@ export function CreateForm() {
   const [source, setSource] = useState("");
   const [title, setTitle] = useState("");
   return <form className="create-form" action={action}>
-    <label htmlFor="source">Название фильма или ссылка на видео</label>
     <MediaPicker id="source" disabled={pending}
       onEdit={(value) => { setSource(value); setTitle(""); }}
       onSelect={(url, videoTitle) => { setSource(url); setTitle(videoTitle ?? ""); return true; }} />

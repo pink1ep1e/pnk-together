@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { canAutoSignIn, currentUser } from "@/lib/auth";
 import { Header } from "@/components/header";
 import { Icon } from "@/components/icon";
-import { loginHref } from "@/lib/config";
+import { idOrigin, loginHref } from "@/lib/config";
 
 const steps = [
   { icon: "Link2Icon", title: "Добавьте видео", text: "Вставьте ссылку с YouTube, VK Видео или RUTUBE." },
@@ -39,7 +39,7 @@ export default async function Landing({ searchParams }: { searchParams: Promise<
   if (!user && !auth && await canAutoSignIn()) redirect(loginHref("/", true));
   const createHref = user ? "/create" : loginHref("/create");
   return <>
-    <Header user={user} landing />
+    <Header user={user} identityOrigin={idOrigin} landing />
     <main id="main">
       <section className="hero" data-enter>
         <div className="wrap hero-grid">
