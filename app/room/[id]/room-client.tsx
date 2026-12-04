@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Icon } from "@/components/icon";
 import { loginHref } from "@/lib/config";
 import { providers } from "@/lib/media";
@@ -15,13 +15,15 @@ function formatTime(seconds: number) {
   return whole >= 3600 ? `${Math.floor(whole / 3600)}:${String(min).padStart(2, "0")}:${sec}` : `${min}:${sec}`;
 }
 
+const chatTime = new Intl.DateTimeFormat("ru", { hour: "2-digit", minute: "2-digit" });
+
 export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
   const { playback, messages, people, status, error, send, clock, epoch } = useRoom(room.id);
   const owner = room.ownerId === user.id;
   const isRutube = room.source.provider === "rutube";
   const mount = useRef<HTMLDivElement>(null);
   const fullscreen = useRef<HTMLDivElement>(null);
-  const chatEnd = useRef<HTMLDivElement>(null);
+  const chatLog = useRef<HTMLDivElement>(null);
   const player = useRef<Player | null>(null);
   const mode = useRef("paused");
   const contentStarted = useRef(false);
@@ -34,6 +36,7 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
   const [blocked, setBlocked] = useState(false);
   const [offerLocalStart, setOfferLocalStart] = useState(false);
   const [advertisingBreaks, setAdvertisingBreaks] = useState(0);
+  const [advertising, setAdvertising] = useState(false);
   const [mediaError, setMediaError] = useState(false);
   const [retry, setRetry] = useState(0);
   const [position, setPosition] = useState(0);
@@ -43,6 +46,8 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
   const [seeking, setSeeking] = useState<number | null>(null);
   const seekValue = useRef<number | null>(null);
   const [tab, setTab] = useState<"chat" | "people">("chat");
+  const [showSidebar, setShowSidebar] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -93,6 +98,7 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
     setReady(false);
     setBlocked(false);
     setMediaError(false);
+    setAdvertising(false);
     mode.current = "paused";
     contentStarted.current = false;
     catchUpPending.current = false;
@@ -112,6 +118,7 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
         const adEnded = value === "ad-ended";
         const firstRutubePlayback = isRutube && value === "playing" && !contentStarted.current;
         mode.current = adEnded ? ad?.contentState ?? "paused" : value;
+        setAdvertising(value === "advertising");
         if (value === "advertising" || adEnded) adChanged.current(value, ad?.preroll);
         if (adEnded || value === "playing") {
           contentStarted.current = true;
@@ -192,7 +199,15 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
     return () => { clearInterval(display); clearInterval(resync); };
   }, [ready, sync]);
 
-  useEffect(() => { if (tab === "chat") chatEnd.current?.scrollIntoView({ block: "nearest" }); }, [messages, tab]);
+  useEffect(() => {
+    const log = chatLog.current;
+    if (log) log.scrollTop = log.scrollHeight;
+  }, [messages, showSidebar, tab]);
+  useEffect(() => {
+    const updateFullscreen = () => setIsFullscreen(document.fullscreenElement === fullscreen.current);
+    document.addEventListener("fullscreenchange", updateFullscreen);
+    return () => document.removeEventListener("fullscreenchange", updateFullscreen);
+  }, []);
   useEffect(() => { if (showInvite) inviteUrl.current?.select(); }, [showInvite]);
   useEffect(() => {
     if (!copied) return;
@@ -265,21 +280,12 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
   const online = status === "online";
   const needActivation = playback?.playing && (offerLocalStart || blocked);
   const displayTime = seeking ?? position;
+  const seekTime = Math.min(displayTime, duration || 1);
+  const canControl = ready && online && !!playback && !mediaError;
+  const showPlay = ready && !mediaError && !advertising && (needActivation || (owner && canControl && !playing));
 
-  return <main className="room-layout wrap" id="main">
-    <div className="room-heading">
-      <div>
-        <div className="room-meta"><Icon name="LockIcon" size={13} /> Комната по ссылке</div>
-        <h1>{room.title}</h1>
-      </div>
-      <button className="button primary invite-button" onClick={copyInvite}><Icon name={copied ? "CheckIcon" : "CopyIcon"} /> {copied ? "Ссылка скопирована" : "Пригласить"}</button>
-    </div>
-    {showInvite && <div className="invite-fallback">
-      <label htmlFor="invite-link">Ссылка для друзей</label>
-      <input id="invite-link" ref={inviteUrl} readOnly value={window.location.origin + `/room/${room.id}`} onFocus={(event) => event.target.select()} />
-      <button className="icon-button" aria-label="Закрыть ссылку" onClick={() => setShowInvite(false)}><Icon name="XIcon" /></button>
-    </div>}
-    <div className="room-grid">
+  return <main className="room-layout" id="main">
+    <div className={`room-grid${showSidebar ? "" : " room-grid-expanded"}`}>
       <div className="room-video">
         <div className="player" ref={fullscreen}>
           <div className="player-mount" ref={mount} />
@@ -288,60 +294,79 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
             <p>{mediaError ? "Видео не удалось загрузить" : "Загружаем видео…"}</p>
             {mediaError && <button className="button secondary" onClick={() => setRetry((value) => value + 1)}><Icon name="RefreshCwIcon" /> Повторить</button>}
           </div>}
-        </div>
-        <div className="room-controls">
-          {owner && <button className="icon-button" onClick={toggle} disabled={!ready || !online || mediaError} aria-label={playback?.playing ? "Пауза для всех" : "Смотреть вместе"}>
-            <Icon name={playback?.playing ? "Pause" : "Play"} />
+          <div className="player-toolbar">
+            {!advertising && ready && <button type="button" className="icon-button" aria-label="Перезагрузить плеер" title="Перезагрузить плеер" onClick={() => setRetry((value) => value + 1)}><Icon name="RefreshCwIcon" /></button>}
+            <button type="button" className="icon-button player-sidebar-toggle" aria-pressed={showSidebar} aria-label={showSidebar ? "Скрыть чат" : "Показать чат"} title={showSidebar ? "Скрыть чат" : "Показать чат"} onClick={() => setShowSidebar((visible) => !visible)}><Icon name="MessageIcon" /></button>
+          </div>
+          {showPlay && <button className="icon-button player-start" onClick={needActivation ? activate : toggle} aria-label={needActivation ? "Присоединиться к просмотру" : "Смотреть вместе"}>
+            <Icon name="Play" size={34} />
           </button>}
-          <span className="room-time">{formatTime(displayTime)}</span>
-          <input type="range" min="0" max={duration || 1} step=".1" value={Math.min(displayTime, duration || 1)}
-            disabled={!owner || !online || !ready || !duration || mediaError}
-            aria-label="Позиция видео"
-            onChange={(event) => { seekValue.current = Number(event.target.value); setSeeking(seekValue.current); }}
-            onPointerUp={commitSeek} onKeyUp={commitSeek} onBlur={commitSeek}
-            onPointerCancel={() => { seekValue.current = null; setSeeking(null); }}
-          />
-          <span className="room-time">{formatTime(duration)}</span>
-          <button className="icon-button" aria-label={muted ? "Включить звук" : "Выключить звук"} disabled={!ready || mediaError} onClick={() => changeVolume(volume || 1, !muted)}>
-            <Icon name={muted || !volume ? "Muted" : "Volume"} />
-          </button>
-          <input className="volume-range" type="range" min="0" max="1" step=".05" value={muted ? 0 : volume}
-            aria-label="Громкость" disabled={!ready || mediaError} onChange={(event) => changeVolume(Number(event.target.value), false)} />
-          <button className="icon-button" aria-label="На весь экран" onClick={() => {
+          <div className="room-notices">
+            {status !== "online" && <p className="room-notice" role="status">{status === "connecting" ? "Подключаемся к комнате…" :
+              status === "expired" ? <a href={loginHref(`/room/${room.id}`)}>Войти снова через PNK ID</a> : "Соединение с комнатой потеряно."}</p>}
+            {error && <p className="error room-notice" role="alert">{error}</p>}
+          </div>
+          <div className="room-controls" hidden={advertising}>
+            <input className="room-seek" type="range" min="0" max={duration || 1} step=".1" value={seekTime}
+              style={{ "--seek-progress": `${100 * seekTime / (duration || 1)}%` } as CSSProperties}
+              disabled={!owner || !canControl || !duration}
+              aria-label="Позиция видео"
+              onChange={(event) => { seekValue.current = Number(event.target.value); setSeeking(seekValue.current); }}
+              onPointerUp={commitSeek} onKeyUp={commitSeek} onBlur={commitSeek}
+              onPointerCancel={() => { seekValue.current = null; setSeeking(null); }}
+            />
+            <div className="room-control-row">
+              {owner && <button className="icon-button" onClick={toggle} disabled={!canControl} aria-label={playing ? "Пауза для всех" : "Запустить видео"}>
+                <Icon name={playing ? "Pause" : "Play"} />
+              </button>}
+              <button className="icon-button" aria-label={muted ? "Включить звук" : "Выключить звук"} disabled={!ready || mediaError} onClick={() => changeVolume(volume || 1, !muted)}>
+                <Icon name={muted || !volume ? "Muted" : "Volume"} />
+              </button>
+              <input className="volume-range" type="range" min="0" max="1" step=".05" value={muted ? 0 : volume}
+                aria-label="Громкость" disabled={!ready || mediaError} onChange={(event) => changeVolume(Number(event.target.value), false)} />
+              <span className="room-time">{formatTime(displayTime)} / {formatTime(duration)}</span>
+            </div>
+          </div>
+          <button className={`icon-button player-fullscreen-toggle${advertising ? " player-fullscreen-top" : ""}`} aria-label={isFullscreen ? "Выйти из полноэкранного режима" : "На весь экран"} onClick={() => {
             if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
             else void fullscreen.current?.requestFullscreen?.().catch(() => {});
           }}><Icon name="Maximize2Icon" /></button>
         </div>
-        <div className="room-video-foot">
-          <span>{providers[room.source.provider]}</span><span>{owner ? "Вы ведущий" : "Видео управляет ведущий"}</span>
-          {ready && !mediaError && needActivation && <button className="button primary" onClick={activate}><Icon name="Play" /> Присоединиться к просмотру</button>}
-        </div>
-        {status !== "online" && <p className="room-notice" role="status">{status === "connecting" ? "Подключаемся к комнате…" :
-          status === "expired" ? <a href={loginHref(`/room/${room.id}`)}>Войти снова через PNK ID</a> : "Соединение с комнатой потеряно."}</p>}
-        {error && <p className="error room-notice" role="alert">{error}</p>}
       </div>
-      <aside className="room-sidebar" aria-label="Чат и участники">
+      {showSidebar && <aside className="room-sidebar" aria-label="Чат и участники">
+        <div className="room-attendees">
+          <button type="button" className="icon-button invite-button" aria-label={copied ? "Ссылка скопирована" : "Пригласить"} title={copied ? "Ссылка скопирована" : "Пригласить"} onClick={copyInvite}><Icon name={copied ? "CheckIcon" : "PlusIcon"} size={21} /></button>
+          <span className="visually-hidden" role="status">{copied && "Ссылка скопирована"}</span>
+          <div className="room-attendee-list" aria-label="Участники онлайн">
+            {people.map((person) => <button type="button" className="icon-button room-attendee" key={person.id} aria-label={person.name} title={person.name} onClick={() => setTab("people")}>{person.name[0]?.toUpperCase()}</button>)}
+          </div>
+        </div>
+        {showInvite && <div className="invite-fallback">
+          <label className="visually-hidden" htmlFor="invite-link">Ссылка для друзей</label>
+          <input id="invite-link" ref={inviteUrl} readOnly value={window.location.origin + `/room/${room.id}`} onFocus={(event) => event.target.select()} />
+          <button className="icon-button" aria-label="Закрыть ссылку" onClick={() => setShowInvite(false)}><Icon name="XIcon" /></button>
+        </div>}
         <div className="room-tabs">
           <button type="button" aria-pressed={tab === "chat"} onClick={() => setTab("chat")}><Icon name="MessageIcon" size={16} /> Чат</button>
           <button type="button" aria-pressed={tab === "people"} onClick={() => setTab("people")}><Icon name="UsersIcon" size={16} /> Участники <span>{people.length}</span></button>
         </div>
         {tab === "chat" ? <>
-          <div className="chat-log" role="log" aria-label="Сообщения">
+          <div className="chat-log" ref={chatLog} role="log" aria-label="Сообщения">
             {!messages.length && <div className="chat-empty"><Icon name="MessageIcon" size={27} /><p>В чате пока тихо</p><span>Напишите первое сообщение.</span></div>}
             {messages.map((item) => <div className={`chat-message${item.author.id === user.id ? " own-message" : ""}`} key={item.id}>
               <span className="avatar">{item.author.name[0]?.toUpperCase()}</span>
-              <div><span className="chat-name">{item.author.name}</span><p>{item.text}</p></div>
+              <div><div className="chat-message-head"><span className="chat-name">{item.author.name}</span><time dateTime={item.createdAt}>{chatTime.format(new Date(item.createdAt))}</time></div><p>{item.text}</p></div>
             </div>)}
-            <div ref={chatEnd} />
           </div>
           <form className="chat-compose" onSubmit={sendMessage}>
             <input aria-label="Сообщение" placeholder="Написать сообщение…" maxLength={1000} value={draft} onChange={(event) => setDraft(event.target.value)} />
-            <button type="submit" className="icon-button primary" aria-label="Отправить сообщение" disabled={!draft.trim() || !online || sending}><Icon name="SendIcon" /></button>
+            <button type="submit" className="button primary" disabled={!draft.trim() || !online || sending}><Icon name="SendIcon" /> Отправить</button>
           </form>
         </> : <div className="participants">
+          <p className="room-source">{providers[room.source.provider]} · {owner ? "Вы ведущий" : "Видео управляет ведущий"}</p>
           {people.map((person) => <div className="participant" key={person.id}><span className="avatar">{person.name[0]?.toUpperCase()}</span><strong>{person.name}</strong>{person.id === room.ownerId && <span className="role-label">Ведущий</span>}</div>)}
         </div>}
-      </aside>
+      </aside>}
     </div>
   </main>;
 }

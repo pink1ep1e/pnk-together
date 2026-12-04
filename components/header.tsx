@@ -3,11 +3,12 @@ import { Icon } from "./icon";
 import { loginHref } from "@/lib/config";
 import type { Person } from "@/lib/room";
 
-export function Header({ user, next, landing = false }: { user: Person | null; next?: string; landing?: boolean }) {
-  return <header className={`site-header${landing ? " site-header-landing nav" : ""}`}>
+export function Header({ user, next, landing = false, roomTitle }: { user: Person | null; next?: string; landing?: boolean; roomTitle?: string }) {
+  return <header className={`site-header${landing ? " site-header-landing nav" : ""}${roomTitle ? " site-header-room" : ""}`}>
     <a className="skip" href="#main">К содержимому</a>
     <div className="header-inner wrap">
       <Brand />
+      {roomTitle && <h1 className="header-room-title" title={roomTitle}>{roomTitle}</h1>}
       {landing && <nav aria-label="Навигация"><a href="#how">Как это работает</a></nav>}
       {user ? <div className="account">
         <span className="avatar">{user.name[0]?.toUpperCase()}</span>

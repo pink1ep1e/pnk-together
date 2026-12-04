@@ -26,5 +26,5 @@ export default async function RoomPage({ params }: { params: Promise<{ id: strin
     where: { id }, select: { id: true, title: true, ownerId: true, source: true },
   });
   if (!record) notFound();
-  return <><Header user={user} /><RoomClient room={{ ...record, source: record.source as Source }} user={user} /></>;
+  return <div className="room-shell"><Header user={user} roomTitle={record.title} /><RoomClient room={{ ...record, source: record.source as Source }} user={user} /></div>;
 }
