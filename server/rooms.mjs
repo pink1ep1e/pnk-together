@@ -1,5 +1,6 @@
 import { db } from "../lib/db.mjs";
-import { parseSource } from "../lib/media-source.mjs";
+import { parseSource, partnerSource } from "../lib/media-source.mjs";
+import { partnerEmbedUrl } from "../lib/partner-embeds.mjs";
 import { roomExpiresAt } from "../lib/room-lifetime.mjs";
 import { getSession, sessionCookie } from "../lib/session.mjs";
 
@@ -169,7 +170,7 @@ export function bindRooms(io) {
 
     handle("room:source", async (input) => {
       const source = typeof input === "string" ? parseSource(input.trim()) : null;
-      if (!source) return { error: "Ссылка на это видео не поддерживается." };
+      if (!source || (partnerSource(source.url) && !partnerEmbedUrl(source.url))) return { error: "Ссылка на это видео не поддерживается." };
       const room = await db.room.update({
         where: { id: roomId },
         data: { source, playing: false, position: 0, changedAt: new Date(), version: { increment: 1 } },

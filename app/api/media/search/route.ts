@@ -1,7 +1,7 @@
 import { currentUser } from "@/lib/auth";
 import { parseSource, searchableTitle, type CatalogId, type MediaResult, type Source } from "@/lib/media";
 
-type Video = { url: string; title: string; duration?: number };
+type Video = { url: string; title: string; duration?: number; thumbnail?: string };
 type Catalog = { id: CatalogId; provider: Source["provider"]; load: () => Promise<Video[]> };
 const limit = 8;
 const cacheAge = 90_000;
@@ -17,12 +17,16 @@ async function rutube(query: string) {
   const url = new URL("https://rutube.ru/api/search/video/");
   url.search = new URLSearchParams({ query, format: "json" }).toString();
   const { results } = await request<{ results: (Video & {
-    embed_url?: string; is_hidden?: boolean; is_deleted?: boolean; is_paid?: boolean;
+    embed_url?: string; thumbnail_url?: string; is_hidden?: boolean; is_deleted?: boolean; is_paid?: boolean;
     is_locked?: boolean; is_adult?: boolean; is_livestream?: boolean;
   })[] }>(url);
   return results.filter((item) => item.embed_url && !item.is_hidden && !item.is_deleted
     && !item.is_paid && !item.is_locked && !item.is_adult && !item.is_livestream)
-    .map((item) => ({ url: item.embed_url!, title: item.title, duration: item.duration }));
+    .map((item) => ({
+      url: item.embed_url!, title: item.title, duration: item.duration,
+      thumbnail: typeof item.thumbnail_url === "string" && item.thumbnail_url.startsWith("https://pic.rtbcdn.ru/video/")
+        ? item.thumbnail_url : undefined,
+    }));
 }
 
 async function youtube(query: string, key: string) {
@@ -148,7 +152,7 @@ function searchCatalog(catalog: Catalog, query: string) {
       const source = typeof video.url === "string" ? parseSource(video.url) : null;
       if (source?.provider !== catalog.provider || typeof video.title !== "string" || !video.title.trim() || seen.has(source.url)) continue;
       seen.add(source.url);
-      results.push({ catalog: catalog.id, source, title: video.title.trim().slice(0, 240), duration: video.duration });
+      results.push({ catalog: catalog.id, source, title: video.title.trim().slice(0, 240), duration: video.duration, thumbnail: video.thumbnail });
       if (results.length === limit) break;
     }
     return results;

@@ -1,5 +1,5 @@
 import type { Source } from "./media";
-import { parseSource } from "./media-source.mjs";
+import { parseSource, partnerSource } from "./media-source.mjs";
 
 type VideoState = { time?: number; duration?: number };
 type EmbeddedPlayer = {
@@ -95,6 +95,48 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
   iframe.allowFullscreen = true;
   iframe.referrerPolicy = "origin";
   iframe.onerror = events.error;
+  if (partnerSource(source.url)) {
+    const controller = new AbortController();
+    let cleanup: (() => void) | undefined;
+    void fetch(`/api/media/partner?source=${encodeURIComponent(source.url)}`, { signal: controller.signal }).then(async (response) => {
+      if (!response.ok) throw new Error("Partner player unavailable");
+      const { url } = await response.json() as { url: string };
+      if (controller.signal.aborted) return;
+      const target = new URL(url);
+      if (target.protocol !== "https:" || target.origin === window.location.origin) throw new Error("Invalid partner player");
+      let time = 0;
+      let length = 0;
+      let ready = false;
+      const send = (api: string, set?: number) => iframe.contentWindow?.postMessage({ api, set }, target.origin);
+      function receive(event: MessageEvent) {
+        if (event.origin !== target.origin || event.source !== iframe.contentWindow) return;
+        let data = event.data;
+        try { if (typeof data === "string") data = JSON.parse(data); } catch { return; }
+        const name = data?.event;
+        const value = Number(data?.answer ?? data?.data);
+        if ((name === "time" || name === "seek") && Number.isFinite(value)) time = value;
+        if (name === "duration" && Number.isFinite(value)) length = value;
+        if (!ready && ["init", "time", "duration", "play"].includes(name)) {
+          ready = true;
+          events.ready({
+            play: () => send("play"), pause: () => send("pause"), seek: (position) => send("seek", position),
+            time: () => time, duration: () => length, volume: (level) => send("volume", level),
+          });
+        }
+        if (name === "play") events.status("playing");
+        if (name === "pause") events.status("paused");
+        if (name === "seek") events.status("seeked");
+        if (name === "end") events.status("ended");
+      }
+      iframe.sandbox.value = "allow-scripts allow-same-origin allow-presentation";
+      window.addEventListener("message", receive);
+      const poll = window.setInterval(() => { send("time"); if (!length) send("duration"); }, 1000);
+      cleanup = () => { window.removeEventListener("message", receive); clearInterval(poll); iframe.remove(); };
+      iframe.src = target.href;
+      mount.append(iframe);
+    }).catch(() => { if (!controller.signal.aborted) events.error(); });
+    return () => { controller.abort(); cleanup?.(); };
+  }
   const url = new URL(source.url);
   const sdk = window as SDKWindow;
   let closed = false;
