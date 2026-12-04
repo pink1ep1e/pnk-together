@@ -1,0 +1,27 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { nativePlaybackCommand } from "../lib/room.ts";
+
+const paused = { playing: false, position: 0, changedAt: 1000, version: 3 };
+const playing = { ...paused, playing: true, position: 5, version: 4 };
+
+test("native player publishes playback changes and seeks without echoing ordinary progress", () => {
+  assert.deepEqual(nativePlaybackCommand(paused, "playing", 0.1, 120, 1100),
+    { kind: "play", position: 0.1, version: 3 });
+  assert.equal(nativePlaybackCommand(playing, "playing", 7.2, 120, 3000), undefined);
+  assert.deepEqual(nativePlaybackCommand(playing, "paused", 7.2, 120, 3000),
+    { kind: "pause", position: 7.2, version: 4 });
+  assert.deepEqual(nativePlaybackCommand(playing, "playing", 60, 120, 3000),
+    { kind: "seek", position: 60, version: 4 });
+  assert.deepEqual(nativePlaybackCommand(paused, "paused", 60, 120, 3000),
+    { kind: "seek", position: 60, version: 3 });
+  assert.deepEqual(nativePlaybackCommand(playing, "ended", 0, 120, 3000),
+    { kind: "ended", position: 120, version: 4 });
+});
+
+test("ads, buffering and invalid telemetry cannot move the shared timeline", () => {
+  for (const mode of ["advertising", "ad-pending", "buffering"]) {
+    assert.equal(nativePlaybackCommand(playing, mode, 80, 120, 3000), undefined);
+  }
+  assert.equal(nativePlaybackCommand(playing, "playing", NaN, 120, 3000), undefined);
+});

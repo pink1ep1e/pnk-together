@@ -103,12 +103,11 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
     let advertising = false;
     let adPending = false;
     let activeAd = false;
-    let playRequested = false;
     let contentState: ContentState = "paused";
     const send = (type: string, data = {}) => iframe.contentWindow?.postMessage(JSON.stringify({ type, data }), url.origin);
     const player: Player = {
-      play: () => { playRequested = true; send("player:play"); },
-      pause: () => { playRequested = false; send("player:pause"); },
+      play: () => send("player:play"),
+      pause: () => send("player:pause"),
       seek: (value) => send("player:setCurrentTime", { time: value }),
       time: () => time, duration: () => duration, volume: (volume) => send("player:setVolume", { volume }),
     };
@@ -128,7 +127,7 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
           }
           advertising = true;
         } else if (!activeAd && type === "player:changeState") {
-          if (data?.state === "advert" && playRequested && !advertising && !adPending) {
+          if (data?.state === "advert" && !advertising && !adPending) {
             // Some embeds report an advert state before, or without, adStart.
             adPending = true;
             events.status("ad-pending");

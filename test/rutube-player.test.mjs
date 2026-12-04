@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { attachPlayer } from "../lib/player.ts";
 
-test("RUTUBE waits for content after consecutive ads even when adStart is missing", () => {
+function expectRUTUBEToWaitForContent(playThroughApi) {
   const origin = "https://rutube.ru";
   const browser = new EventTarget();
   const sent = [];
@@ -21,7 +21,7 @@ test("RUTUBE waits for content after consecutive ads even when adStart is missin
   }
 
   const detach = attachPlayer({ provider: "rutube", url: `${origin}/play/embed/video` }, { append() {} }, {
-    ready(player) { player.play(); },
+    ready(player) { if (playThroughApi) player.play(); },
     status(state, details) { states.push([state, details]); },
     blocked() {},
     error() {},
@@ -37,7 +37,7 @@ test("RUTUBE waits for content after consecutive ads even when adStart is missin
     receive("player:adEnd", { aformat: "preroll2" });
     receive("player:changeState", { state: "buffering" });
 
-    assert.deepEqual(sent, ["player:play"]);
+    assert.deepEqual(sent, playThroughApi ? ["player:play"] : []);
     assert.deepEqual(states, [
       ["ad-pending", undefined],
       ["advertising", { preroll: true }],
@@ -52,4 +52,12 @@ test("RUTUBE waits for content after consecutive ads even when adStart is missin
     delete globalThis.window;
     delete globalThis.document;
   }
+}
+
+test("RUTUBE waits for content after consecutive ads even when adStart is missing", () => {
+  expectRUTUBEToWaitForContent(true);
+});
+
+test("RUTUBE detects preroll after Play inside the embed", () => {
+  expectRUTUBEToWaitForContent(false);
 });

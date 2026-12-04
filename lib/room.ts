@@ -11,3 +11,20 @@ export type PlaybackCommand = { kind: "play" | "pause" | "seek" | "ended"; posit
 export function roomTime(playback: Playback, serverNow: number) {
   return playback.position + (playback.playing ? Math.max(0, serverNow - playback.changedAt) / 1000 : 0);
 }
+
+export function nativePlaybackCommand(state: Playback, mode: string, position: number, duration: number, now: number): PlaybackCommand | undefined {
+  if (!Number.isFinite(position) || position < 0) return;
+  if (mode === "ended") {
+    if (state.playing) return { kind: "ended", position: duration > 0 ? duration : position, version: state.version };
+    return;
+  }
+  if (mode !== "playing" && mode !== "paused") return;
+  if ((mode === "playing") !== state.playing) {
+    return { kind: mode === "playing" ? "play" : "pause", position, version: state.version };
+  }
+  const expected = roomTime(state, now);
+  const target = duration > 0 ? Math.min(expected, duration) : expected;
+  if (Math.abs(position - target) > (state.playing ? 1.65 : 0.35)) {
+    return { kind: "seek", position, version: state.version };
+  }
+}

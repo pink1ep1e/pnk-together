@@ -77,7 +77,7 @@ export function useRoom(roomId: string) {
     };
   }, [roomId, apply]);
 
-  async function send(event: string, input: PlaybackCommand | string) {
+  const send = useCallback(async (event: string, input: PlaybackCommand | string) => {
     const socket = conn.current;
     if (!socket?.connected) {
       setError("Нет подключения к комнате. Попробуйте ещё раз.");
@@ -97,7 +97,7 @@ export function useRoom(roomId: string) {
       setError("Сервер комнаты не ответил. Попробуйте ещё раз.");
       return false;
     }
-  }
+  }, [apply]);
 
   return { playback, people, messages, status, error, send, clock, epoch };
 }

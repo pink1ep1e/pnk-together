@@ -7,7 +7,7 @@ import { MediaPicker } from "@/components/media-picker";
 import { loginHref } from "@/lib/config";
 import { providers } from "@/lib/media";
 import { attachPlayer, type Player } from "@/lib/player";
-import { roomTime, type Person, type Playback, type PlaybackCommand, type RoomInfo } from "@/lib/room";
+import { nativePlaybackCommand, roomTime, type Person, type Playback, type PlaybackCommand, type RoomInfo } from "@/lib/room";
 import { useRoom } from "./use-room";
 
 function formatTime(seconds: number) {
@@ -23,6 +23,8 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
   const { playback, messages, people, status, error, send, clock, epoch } = useRoom(room.id);
   const owner = room.ownerId === user.id;
   const { provider, url } = playback?.source ?? room.source;
+  const embedded = provider !== "file";
+  const nativeOwner = embedded && owner;
   const isRutube = provider === "rutube";
   const mount = useRef<HTMLDivElement>(null);
   const fullscreen = useRef<HTMLDivElement>(null);
@@ -40,7 +42,6 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
   const [offerLocalStart, setOfferLocalStart] = useState(false);
   const [advertisingBreaks, setAdvertisingBreaks] = useState(0);
   const [advertising, setAdvertising] = useState(false);
-  const [startedVkUrl, setStartedVkUrl] = useState("");
   const [mediaError, setMediaError] = useState(false);
   const [retry, setRetry] = useState(0);
   const [position, setPosition] = useState(0);
@@ -59,6 +60,10 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
   const inviteUrl = useRef<HTMLInputElement>(null);
   const latest = useRef(playback);
   latest.current = playback;
+  const blockedRef = useRef(blocked);
+  blockedRef.current = blocked;
+  const nativeSyncUntil = useRef(0);
+  const nativeRequest = useRef<Promise<boolean> | null>(null);
   const ended = useRef<() => void>(() => {});
   const adChanged = useRef<(value: "advertising" | "ad-ended", preroll?: boolean) => void>(() => {});
 
@@ -103,7 +108,6 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
     setBlocked(false);
     setMediaError(false);
     setAdvertising(false);
-    setStartedVkUrl("");
     setPosition(0);
     setDuration(0);
     setSeeking(null);
@@ -112,13 +116,15 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
     contentStarted.current = false;
     catchUpPending.current = false;
     adStart.current = null;
+    nativeSyncUntil.current = 0;
+    nativeRequest.current = null;
     const timer = window.setTimeout(() => setMediaError(true), 17000);
     const cleanup = attachPlayer({ provider, url }, node, {
       ready(value) {
         if (!active) return;
         clearTimeout(timer);
         player.current = value;
-        value.volume(volumeRef.current);
+        if (!embedded) value.volume(volumeRef.current);
         setReady(true);
         setMediaError(false);
       },
@@ -126,27 +132,26 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
         if (!active) return;
         const adEnded = value === "ad-ended";
         const firstRutubePlayback = isRutube && value === "playing" && !contentStarted.current;
-        mode.current = adEnded ? ad?.contentState ?? "paused" : value;
-        setAdvertising(value === "advertising");
-        if (provider === "vk" && value === "playing") setStartedVkUrl(url);
+        mode.current = adEnded ? ad?.contentState ?? "buffering" : value;
+        setAdvertising(value === "advertising" || value === "ad-pending");
         if (value === "advertising" || adEnded) adChanged.current(value, ad?.preroll);
         if (adEnded || value === "playing") {
           contentStarted.current = true;
           setBlocked(false);
           setOfferLocalStart(false);
         }
-        if (adEnded || firstRutubePlayback) {
+        if ((adEnded || firstRutubePlayback) && (!owner || !embedded || latest.current?.playing)) {
           catchUpPending.current = true;
           queueMicrotask(() => { if (active) syncNow.current(); });
         }
         if (adEnded && isRutube) setAdvertisingBreaks((count) => count + 1);
-        if (value === "ended") ended.current();
+        if (value === "ended" && !embedded) ended.current();
       },
       blocked() { if (active) setBlocked(true); },
       error() { if (active) { clearTimeout(timer); setMediaError(true); } },
     });
     return () => { active = false; clearTimeout(timer); player.current = null; cleanup(); };
-  }, [provider, url, isRutube, retry]);
+  }, [provider, url, embedded, isRutube, owner, retry]);
 
   const playLocal = useCallback((adapter: Player) => {
     const handleError = (reason: unknown) => {
@@ -164,19 +169,29 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
     const expected = roomTime(state, Date.now() + clock.current);
     const target = length > 0 ? Math.min(expected, length) : expected;
     if (mode.current === "advertising" || mode.current === "ad-pending" || anchoringAfterAd.current
-      || (state.playing && blocked) || (!force && mode.current === "buffering")) return;
+      || (state.playing && blockedRef.current) || (!force && mode.current === "buffering")) return;
     const recovering = catchUpPending.current;
+    if (nativeOwner && !force && !recovering) return;
     catchUpPending.current = false;
     const gap = Math.abs(adapter.time() - target);
     const startingRutube = isRutube && state.playing && !contentStarted.current;
-    if (!startingRutube && gap > (force || recovering ? 0.04 : state.playing ? 1.25 : 0.6)) adapter.seek(target);
+    const tolerance = recovering ? 0.04 : nativeOwner ? (state.playing ? 1.25 : 0.35)
+      : force ? 0.04 : state.playing ? 1.25 : 0.6;
+    if (!startingRutube && gap > tolerance) {
+      if (nativeOwner) nativeSyncUntil.current = Date.now() + 1200;
+      adapter.seek(target);
+    }
     if (!state.playing) {
-      if (force || recovering || mode.current === "playing") adapter.pause();
+      if (mode.current === "playing" || (!nativeOwner && (force || recovering))) {
+        if (nativeOwner) nativeSyncUntil.current = Date.now() + 1200;
+        adapter.pause();
+      }
     } else if (!(length && target >= length - 0.1)
       && (mode.current === "paused" || mode.current === "ended" || (force && mode.current !== "playing"))) {
+      if (nativeOwner) nativeSyncUntil.current = Date.now() + 1200;
       playLocal(adapter);
     }
-  }, [blocked, clock, isRutube, playLocal]);
+  }, [clock, isRutube, nativeOwner, playLocal]);
   syncNow.current = sync;
 
   const version = playback?.version;
@@ -200,14 +215,27 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
       if (!adapter) return;
       const total = adapter.duration();
       const time = adapter.time();
-      if (Number.isFinite(total)) setDuration(total);
-      if (Number.isFinite(time)) setPosition(time);
+      if (!embedded) {
+        if (Number.isFinite(total)) setDuration(total);
+        if (Number.isFinite(time)) setPosition(time);
+      }
+      const state = latest.current;
+      const now = Date.now();
+      if (!nativeOwner || !state || status !== "online" || nativeRequest.current
+        || now < nativeSyncUntil.current || anchoringAfterAd.current) return;
+      const command = nativePlaybackCommand(state, mode.current, time, total, now + clock.current);
+      if (!command) return;
+      const request = send("room:playback", command);
+      nativeRequest.current = request;
+      void request.finally(() => {
+        if (nativeRequest.current === request) nativeRequest.current = null;
+      });
     };
     sample();
     const display = window.setInterval(sample, 250);
     const resync = window.setInterval(() => sync(), 1500);
     return () => { clearInterval(display); clearInterval(resync); };
-  }, [ready, sync]);
+  }, [clock, embedded, nativeOwner, ready, send, status, sync]);
 
   useEffect(() => {
     const log = chatLog.current;
@@ -292,60 +320,71 @@ export function RoomClient({ room, user }: { room: RoomInfo; user: Person }) {
   const displayTime = seeking ?? position;
   const seekTime = Math.min(displayTime, duration || 1);
   const canControl = ready && online && !!playback && !mediaError;
-  const showPlay = ready && !mediaError && !advertising && (needActivation || (owner && canControl && !playing));
-  const vkPreview = provider === "vk" && startedVkUrl !== url && !advertising;
+  const showPlay = ready && !mediaError && (needActivation || (owner && canControl && !playing));
+  const roomNotices = <>
+    {status !== "online" && <p className="room-notice" role="status">{status === "connecting" ? "Подключаемся к комнате…" :
+      status === "expired" ? <a href={loginHref(`/room/${room.id}`)}>Войти снова через PNK ID</a> : "Соединение с комнатой потеряно."}</p>}
+    {error && <p className="error room-notice" role="alert">{error}</p>}
+  </>;
+  const playerTools = <>
+    {!advertising && (ready || mediaError) && <button type="button" className="icon-button" aria-label="Перезагрузить плеер" title="Перезагрузить плеер" onClick={() => setRetry((value) => value + 1)}><Icon name="RefreshCwIcon" /></button>}
+    <button type="button" className="icon-button player-sidebar-toggle" aria-pressed={showSidebar} aria-label={showSidebar ? "Скрыть чат" : "Показать чат"} title={showSidebar ? "Скрыть чат" : "Показать чат"} onClick={() => setShowSidebar((visible) => !visible)}><Icon name="MessageIcon" /></button>
+  </>;
 
   return <div className="room-shell">
     <Header user={user} roomTitle={room.title} roomTools={owner && <MediaPicker id="room-media" disabled={!online} onSelect={(value) => send("room:source", value)} />} />
     <main className="room-layout" id="main">
     <div className={`room-grid${showSidebar ? "" : " room-grid-expanded"}`}>
-      <div className="room-video">
+      <div className={`room-video${embedded ? " room-video-embed" : ""}`}>
         <div className="player" ref={fullscreen}>
-          <div className={`player-mount${advertising ? " player-mount-ad" : ""}${vkPreview ? " player-mount-vk-preview" : ""}`} ref={mount} inert={vkPreview} />
-          {(!ready || mediaError) && <div className="player-placeholder">
-            <Icon name="Play" size={30} />
-            <p>{mediaError ? "Видео не удалось загрузить" : "Загружаем видео…"}</p>
-            {mediaError && <button className="button secondary" onClick={() => setRetry((value) => value + 1)}><Icon name="RefreshCwIcon" /> Повторить</button>}
-          </div>}
-          <div className="player-toolbar">
-            {!advertising && ready && <button type="button" className="icon-button" aria-label="Перезагрузить плеер" title="Перезагрузить плеер" onClick={() => setRetry((value) => value + 1)}><Icon name="RefreshCwIcon" /></button>}
-            <button type="button" className="icon-button player-sidebar-toggle" aria-pressed={showSidebar} aria-label={showSidebar ? "Скрыть чат" : "Показать чат"} title={showSidebar ? "Скрыть чат" : "Показать чат"} onClick={() => setShowSidebar((visible) => !visible)}><Icon name="MessageIcon" /></button>
-          </div>
-          {showPlay && <button className={`icon-button player-start${provider !== "file" ? " player-start-embed" : ""}`}
-            onClick={needActivation ? activate : toggle} aria-label={needActivation ? "Присоединиться к просмотру" : "Смотреть вместе"}>
-            <Icon name="Play" size={34} />
-          </button>}
-          <div className="room-notices">
-            {status !== "online" && <p className="room-notice" role="status">{status === "connecting" ? "Подключаемся к комнате…" :
-              status === "expired" ? <a href={loginHref(`/room/${room.id}`)}>Войти снова через PNK ID</a> : "Соединение с комнатой потеряно."}</p>}
-            {error && <p className="error room-notice" role="alert">{error}</p>}
-          </div>
-          <div className="room-controls" hidden={advertising}>
-            <input className="room-seek" type="range" min="0" max={duration || 1} step=".1" value={seekTime}
-              style={{ "--seek-progress": `${100 * seekTime / (duration || 1)}%` } as CSSProperties}
-              disabled={!owner || !canControl || !duration}
-              aria-label="Позиция видео"
-              onChange={(event) => { seekValue.current = Number(event.target.value); setSeeking(seekValue.current); }}
-              onPointerUp={commitSeek} onKeyUp={commitSeek} onBlur={commitSeek}
-              onPointerCancel={() => { seekValue.current = null; setSeeking(null); }}
-            />
-            <div className="room-control-row">
-              {owner && playing && <button className="icon-button" onClick={toggle} disabled={!canControl} aria-label="Пауза для всех">
-                <Icon name="Pause" />
-              </button>}
-              <button className="icon-button" aria-label={muted ? "Включить звук" : "Выключить звук"} disabled={!ready || mediaError} onClick={() => changeVolume(volume || 1, !muted)}>
-                <Icon name={muted || !volume ? "Muted" : "Volume"} />
-              </button>
-              <input className="volume-range" type="range" min="0" max="1" step=".05" value={muted ? 0 : volume}
-                aria-label="Громкость" disabled={!ready || mediaError} onChange={(event) => changeVolume(Number(event.target.value), false)} />
-              <span className="room-time">{formatTime(displayTime)} / {formatTime(duration)}</span>
+          <div className="player-mount" ref={mount} />
+          {!embedded && <>
+            {(!ready || mediaError) && <div className="player-placeholder">
+              <Icon name="Play" size={30} />
+              <p>{mediaError ? "Видео не удалось загрузить" : "Загружаем видео…"}</p>
+              {mediaError && <button className="button secondary" onClick={() => setRetry((value) => value + 1)}><Icon name="RefreshCwIcon" /> Повторить</button>}
+            </div>}
+            <div className="player-toolbar">{playerTools}</div>
+            {showPlay && <button className="icon-button player-start"
+              onClick={needActivation ? activate : toggle} aria-label={needActivation ? "Присоединиться к просмотру" : "Смотреть вместе"}>
+              <Icon name="Play" size={34} />
+            </button>}
+            <div className="room-notices">{roomNotices}</div>
+            <div className="room-controls">
+              <input className="room-seek" type="range" min="0" max={duration || 1} step=".1" value={seekTime}
+                style={{ "--seek-progress": `${100 * seekTime / (duration || 1)}%` } as CSSProperties}
+                disabled={!owner || !canControl || !duration}
+                aria-label="Позиция видео"
+                onChange={(event) => { seekValue.current = Number(event.target.value); setSeeking(seekValue.current); }}
+                onPointerUp={commitSeek} onKeyUp={commitSeek} onBlur={commitSeek}
+                onPointerCancel={() => { seekValue.current = null; setSeeking(null); }}
+              />
+              <div className="room-control-row">
+                {owner && playing && <button className="icon-button" onClick={toggle} disabled={!canControl} aria-label="Пауза для всех">
+                  <Icon name="Pause" />
+                </button>}
+                <button className="icon-button" aria-label={muted ? "Включить звук" : "Выключить звук"} disabled={!ready || mediaError} onClick={() => changeVolume(volume || 1, !muted)}>
+                  <Icon name={muted || !volume ? "Muted" : "Volume"} />
+                </button>
+                <input className="volume-range" type="range" min="0" max="1" step=".05" value={muted ? 0 : volume}
+                  aria-label="Громкость" disabled={!ready || mediaError} onChange={(event) => changeVolume(Number(event.target.value), false)} />
+                <span className="room-time">{formatTime(displayTime)} / {formatTime(duration)}</span>
+              </div>
             </div>
-          </div>
-          <button className={`icon-button player-fullscreen-toggle${advertising ? " player-fullscreen-top" : ""}`} aria-label={isFullscreen ? "Выйти из полноэкранного режима" : "На весь экран"} onClick={() => {
-            if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
-            else void fullscreen.current?.requestFullscreen?.().catch(() => {});
-          }}><Icon name="Maximize2Icon" /></button>
+            <button className="icon-button player-fullscreen-toggle" aria-label={isFullscreen ? "Выйти из полноэкранного режима" : "На весь экран"} onClick={() => {
+              if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+              else void fullscreen.current?.requestFullscreen?.().catch(() => {});
+            }}><Icon name="Maximize2Icon" /></button>
+          </>}
         </div>
+        {embedded && <div className="room-embed-footer">
+          <div className="room-embed-notices">
+            {roomNotices}
+            {mediaError && <p className="room-notice" role="alert">Управление через площадку недоступно. Перезагрузите плеер, чтобы восстановить синхронизацию.</p>}
+            {!mediaError && needActivation && !advertising && <p className="room-notice" role="status">Нажмите Play в плеере, чтобы присоединиться к просмотру.</p>}
+          </div>
+          <div className="room-embed-tools">{playerTools}</div>
+        </div>}
       </div>
       {showSidebar && <aside className="room-sidebar" aria-label="Чат и участники">
         <div className="room-attendees">
