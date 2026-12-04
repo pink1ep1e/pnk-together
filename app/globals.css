@@ -67,6 +67,12 @@ h1, h2, h3, p { margin: 0; }
 .account-action:hover, .room-settings-action:hover { background: #ffffff0d; }
 .account-actions { display: grid; padding: 3px; border-radius: 16px; background: var(--background); }
 .account-actions .account-action { min-height: 60px; padding-inline: 10px; }
+.account-list { max-height: min(42dvh, 300px); overflow: auto; }
+.account-option .avatar { --avatar-size: 40px; }
+.account-option > span:last-child { min-width: 0; }
+.account-option strong, .account-option small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-option small, .account-notice { color: var(--muted); font-size: 12px; }
+.account-notice { padding-inline: 10px; }
 .account-action i { display: grid; place-items: center; flex: 0 0 40px; height: 40px; border-radius: 50%; background: #272a32; color: #b7bac2; }
 .account-manage { padding-inline: 16px; border-radius: 24px; background: var(--background); }
 .account-manage > svg { color: var(--muted); }

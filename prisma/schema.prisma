@@ -21,6 +21,8 @@ model Session {
   hash      String   @id
   userId    String
   expiresAt DateTime
+  mailAccounts Json?
+  mailCheckedAt DateTime?
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([expiresAt])

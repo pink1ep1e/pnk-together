@@ -1,4 +1,5 @@
 import { randomBytes, randomInt } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { appOrigin, cookieOptions, returnPath } from "@/lib/config";
 import { db } from "@/lib/db.mjs";
@@ -15,7 +16,7 @@ export async function GET(req: NextRequest) {
   res.headers.set("Cache-Control", "private, no-store");
   if (await getSession(req.cookies.get(sessionCookie)?.value)) return res;
 
-  const token = await db.$transaction(async (database) => {
+  const token = await db.$transaction(async (database: Prisma.TransactionClient) => {
     const id = `guest_${randomBytes(18).toString("base64url")}`;
     const name = `${names[randomInt(names.length)]} ${randomInt(100, 1000)}`;
     await database.user.create({ data: { id, name, isGuest: true } });

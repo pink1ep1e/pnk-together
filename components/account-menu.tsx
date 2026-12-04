@@ -2,17 +2,52 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
+import type { LinkedAccount } from "@/lib/account-link";
 import type { AccountPerson } from "@/lib/room";
 import { Avatar } from "./avatar";
 import { Icon } from "./icon";
 
 export function AccountMenu({ user, identityOrigin }: { user: AccountPerson; identityOrigin: string }) {
   const [open, setOpen] = useState(false);
+  const [accounts, setAccounts] = useState<LinkedAccount[]>([]);
+  const [linked, setLinked] = useState(false);
+  const [notice, setNotice] = useState("");
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const returning = useRef(false);
   const panelId = useId();
   const pathname = usePathname();
   const switchAccount = new URLSearchParams({ mode: "add", next: pathname });
+  const email = user.email ?? accounts.find(({ id }) => id === user.id)?.email;
+  const otherAccounts = accounts.filter(({ id }) => id !== user.id);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const state = url.searchParams.get("accountMenu");
+    if (!state) return;
+    returning.current = true;
+    if (state === "unavailable") setNotice("Не удалось связаться с PNK Mail. Попробуйте ещё раз.");
+    url.searchParams.delete("accountMenu");
+    window.history.replaceState(window.history.state, "", url);
+    setOpen(true);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    void fetch("/api/auth/accounts", { signal: controller.signal }).then(async (res) => {
+      if (!res.ok) return;
+      const data = await res.json() as { accounts: LinkedAccount[]; needsSync: boolean; linked?: boolean };
+      if (controller.signal.aborted) return;
+      setAccounts(data.accounts);
+      setLinked(Boolean(data.linked));
+      if (data.needsSync && !returning.current) {
+        window.location.assign(`/api/auth/accounts?${new URLSearchParams({ sync: "1", next: pathname })}`);
+      }
+      returning.current = false;
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [open, pathname]);
 
   useEffect(() => {
     if (!open) return;
@@ -42,12 +77,31 @@ export function AccountMenu({ user, identityOrigin }: { user: AccountPerson; ide
     <div id={panelId} className="account-panel" aria-label="Аккаунт PNK ID">
       <div className="account-profile">
         <Avatar person={user} identityOrigin={identityOrigin} />
-        <div><strong>{user.name}</strong>{(user.email || user.isGuest) && <span>{user.email || "Гость"}</span>}</div>
+        <div><strong>{user.name}</strong>{(email || user.isGuest) && <span>{email || "Гость"}</span>}</div>
       </div>
       <div className="account-actions">
-        <a className="account-action" href={`/api/auth/start?${user.isGuest ? new URLSearchParams({ next: pathname }) : switchAccount}`}><i><Icon name="PlusIcon" /></i> {user.isGuest ? "Войти через PNK ID" : "Добавить аккаунт"}</a>
-        {!user.isGuest && <form action="/api/auth/logout" method="post"><button className="account-action"><i><Icon name="LogOutIcon" /></i> Выйти из Together</button></form>}
+        {!!otherAccounts.length && <div className="account-list">
+          {otherAccounts.map((account) => <form action="/api/auth/accounts" method="post" key={account.id}>
+            <input type="hidden" name="next" value={pathname} />
+            <input type="hidden" name="accountId" value={account.id} />
+            <button type="submit" className="account-action account-option">
+              <Avatar person={account} identityOrigin={identityOrigin} />
+              <span><strong>{account.name}</strong><small>{account.email}</small></span>
+            </button>
+          </form>)}
+        </div>}
+        {linked && !user.isGuest ? <form action="/api/auth/accounts" method="post">
+          <input type="hidden" name="next" value={pathname} />
+          <input type="hidden" name="action" value="add" />
+          <button type="submit" className="account-action"><i><Icon name="PlusIcon" /></i> Добавить аккаунт</button>
+        </form> : <a className="account-action" href={`/api/auth/start?${user.isGuest ? new URLSearchParams({ next: pathname }) : switchAccount}`}><i><Icon name="PlusIcon" /></i> {user.isGuest ? "Войти через PNK ID" : "Добавить аккаунт"}</a>}
+        {Boolean(accounts.length) ? <form action="/api/auth/accounts" method="post">
+          <input type="hidden" name="next" value={pathname} />
+          <input type="hidden" name="action" value="logout" />
+          <button type="submit" className="account-action"><i><Icon name="LogOutIcon" /></i> Выйти из всех аккаунтов</button>
+        </form> : !user.isGuest && <form action="/api/auth/logout" method="post"><button type="submit" className="account-action"><i><Icon name="LogOutIcon" /></i> Выйти из Together</button></form>}
       </div>
+      {notice && <p className="account-notice" role="status">{notice}</p>}
       {!user.isGuest && <a className="account-action account-manage" href={new URL("/cabinet", identityOrigin).href}><Icon name="SettingsIcon" /> Управление аккаунтом</a>}
       <div className="account-links">
         <a href={new URL("/legal/privacy", identityOrigin).href}>Конфиденциальность</a>
