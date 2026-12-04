@@ -6,7 +6,7 @@ import { idOrigin, loginHref } from "@/lib/config";
 
 const steps = [
   { icon: "Link2Icon", title: "Добавьте видео", text: "Вставьте ссылку с YouTube, VK Видео или RUTUBE." },
-  { icon: "UsersIcon", title: "Позовите друзей", text: "Отправьте ссылку на комнату. Друзья войдут через PNK ID." },
+  { icon: "UsersIcon", title: "Позовите друзей", text: "Отправьте ссылку на комнату. Друзья смогут зайти как гости." },
   { icon: "MessageIcon", title: "Смотрите вместе", text: "Ведущий управляет видео у всех, а обсуждать просмотр можно в чате." },
 ] as const;
 
@@ -37,7 +37,7 @@ function RoomPreview() {
 export default async function Landing({ searchParams }: { searchParams: Promise<{ auth?: string }> }) {
   const [user, { auth }] = await Promise.all([currentUser(), searchParams]);
   if (!user && !auth && await canAutoSignIn()) redirect(loginHref("/", true));
-  const createHref = user ? "/create" : loginHref("/create");
+  const createHref = user && !user.isGuest ? "/create" : loginHref("/create");
   return <>
     <Header user={user} identityOrigin={idOrigin} landing />
     <main id="main">

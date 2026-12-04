@@ -1,6 +1,7 @@
 import type { Source } from "./media";
 
 export type Person = { id: string; name: string };
+export type AccountPerson = Person & { isGuest: boolean; email: string | null };
 export type WatchSample = { sourceUrl: string; position: number; advertising: boolean };
 export type WatchPosition = WatchSample & { updatedAt: number };
 export type RoomPerson = Person & { watching?: WatchPosition };
@@ -10,6 +11,7 @@ export type RoomInfo = { id: string; title: string; ownerId: string; source: Sou
 export type MessagePreview = { id: string; text: string; author: Person };
 export type ChatMessage = MessagePreview & { createdAt: string; replyTo?: MessagePreview | null };
 export type MessageCommand = { text: string; replyToId?: string };
+export type GuestNameCommand = { name: string };
 export type Snapshot = { playback: RoomPlayback; people: RoomPerson[]; messages: ChatMessage[] };
 export type PlaybackCommand = { kind: "play" | "pause" | "seek" | "ended"; position: number; version: number };
 export type EpisodeCommand = { previous: string; url: string; position: number; playing: boolean };

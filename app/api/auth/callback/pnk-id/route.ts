@@ -49,8 +49,9 @@ export async function GET(req: NextRequest) {
     }
     const name = [profile.name, profile.preferred_username]
       .find((value) => typeof value === "string" && value.trim())?.trim().slice(0, 80) || "Участник";
+    const email = typeof profile.email === "string" && profile.email.length <= 254 ? profile.email.trim() || null : undefined;
     await db.user.upsert({
-      where: { id: profile.sub }, update: { name }, create: { id: profile.sub, name },
+      where: { id: profile.sub }, update: { name, email }, create: { id: profile.sub, name, email },
     });
     const session = await createSession(profile.sub);
     const previous = req.cookies.get(sessionCookie)?.value;

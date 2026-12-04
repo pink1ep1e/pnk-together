@@ -8,7 +8,7 @@ import { Avatar } from "@/components/avatar";
 import { RoomAttendees } from "@/components/room-attendees";
 import { loginHref } from "@/lib/config";
 import { attachPlayer, type Player } from "@/lib/player";
-import { nativePlaybackCommand, roomTime, type Person, type Playback, type PlaybackCommand, type RoomInfo, type RoomPerson } from "@/lib/room";
+import { nativePlaybackCommand, roomTime, type AccountPerson, type Playback, type PlaybackCommand, type RoomInfo, type RoomPerson } from "@/lib/room";
 import { useRoom } from "./use-room";
 import { RoomChat } from "./room-chat";
 
@@ -19,9 +19,10 @@ function formatTime(seconds: number) {
   return whole >= 3600 ? `${Math.floor(whole / 3600)}:${String(min).padStart(2, "0")}:${sec}` : `${min}:${sec}`;
 }
 
-export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; user: Person; identityOrigin: string }) {
+export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; user: AccountPerson; identityOrigin: string }) {
   const { playback, messages, people, status, error, send, sharePosition, clock, epoch } = useRoom(room.id);
-  const owner = room.ownerId === user.id;
+  const owner = !user.isGuest && room.ownerId === user.id;
+  const profile = { ...user, name: people.find(({ id }) => id === user.id)?.name ?? user.name };
   const { provider, url } = playback?.source ?? room.source;
   const embedded = provider !== "file";
   const nativeOwner = embedded && owner;
@@ -358,7 +359,8 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   }
   const roomNotices = <>
     {status !== "online" && <p className="room-notice" role="status">{status === "connecting" ? "Подключаемся к комнате…" :
-      status === "expired" ? <a href={loginHref(`/room/${room.id}`)}>Войти снова через PNK ID</a> : "Соединение с комнатой потеряно."}</p>}
+      status === "expired" ? user.isGuest ? <a href={`/room/${room.id}`}>Обновить комнату</a>
+        : <a href={loginHref(`/room/${room.id}`)}>Войти снова через PNK ID</a> : "Соединение с комнатой потеряно."}</p>}
     {error && <p className="error room-notice" role="alert">{error}</p>}
   </>;
   const playerTools = <>
@@ -369,7 +371,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   </>;
 
   return <div className="room-shell">
-    <Header user={user} identityOrigin={identityOrigin} room roomTools={owner && <MediaPicker id="room-media" disabled={!online} onSelect={(value) => send("room:source", value)} />} />
+    <Header user={profile} identityOrigin={identityOrigin} room roomTools={owner && <MediaPicker id="room-media" disabled={!online} onSelect={(value) => send("room:source", value)} />} />
     <main className="room-layout" id="main">
     <h1 className="visually-hidden">Комната просмотра</h1>
     <div className="room-grid">
@@ -442,6 +444,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
         <RoomChat active={tab === "chat"} messages={messages} userId={user.id} identityOrigin={identityOrigin}
           online={online} onSend={(value) => send("room:message", value)} />
         {tab === "settings" && <div className="room-settings">
+          {user.isGuest && <GuestName name={profile.name} online={online} onSave={(name) => send("room:guest-name", { name })} />}
           <section aria-label="Настройки комнаты" className="room-settings-card">
             <button type="button" className="room-settings-action" onClick={copyInvite}><Icon name={copied ? "CheckIcon" : "CopyIcon"} /> {copied ? "Ссылка скопирована" : "Скопировать приглашение"}</button>
           </section>
@@ -458,4 +461,22 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     </div>
     </main>
   </div>;
+}
+
+function GuestName({ name, online, onSave }: { name: string; online: boolean; onSave: (name: string) => Promise<boolean> }) {
+  const [draft, setDraft] = useState(name);
+  const [saving, setSaving] = useState(false);
+
+  return <form className="room-settings-card guest-name" onSubmit={async (event) => {
+    event.preventDefault();
+    if (!online || saving || !draft.trim() || draft.trim() === name) return;
+    setSaving(true);
+    try { await onSave(draft); } finally { setSaving(false); }
+  }}>
+    <div className="id-field">
+      <input id="guest-name" value={draft} placeholder=" " maxLength={32} onChange={(event) => setDraft(event.target.value)} />
+      <label htmlFor="guest-name">Ваш ник</label>
+    </div>
+    <button className="button primary" disabled={!online || saving || !draft.trim() || draft.trim() === name}>Сохранить</button>
+  </form>;
 }

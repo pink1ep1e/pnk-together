@@ -9,7 +9,7 @@ import { parseSource } from "@/lib/media";
 
 export async function createRoom(_: string, form: FormData) {
   const user = await currentUser();
-  if (!user) redirect(loginHref("/create"));
+  if (!user || user.isGuest) redirect(loginHref("/create"));
   const source = parseSource(String(form.get("source") ?? "").trim());
   if (!source) return "Выберите видео из поиска или вставьте ссылку на поддерживаемый плеер, MP4 или WebM.";
   const title = Array.from(String(form.get("title") ?? "").trim()).slice(0, 80).join("");

@@ -8,7 +8,7 @@ export const metadata = { title: "Создать комнату" };
 
 export default async function CreatePage() {
   const user = await currentUser();
-  if (!user) redirect(loginHref("/create"));
+  if (!user || user.isGuest) redirect(loginHref("/create"));
   return <>
     <Header user={user} identityOrigin={idOrigin} />
     <main id="main" className="center-layout">

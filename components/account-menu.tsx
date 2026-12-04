@@ -2,11 +2,11 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
-import type { Person } from "@/lib/room";
+import type { AccountPerson } from "@/lib/room";
 import { Avatar } from "./avatar";
 import { Icon } from "./icon";
 
-export function AccountMenu({ user, identityOrigin }: { user: Person; identityOrigin: string }) {
+export function AccountMenu({ user, identityOrigin }: { user: AccountPerson; identityOrigin: string }) {
   const [open, setOpen] = useState(false);
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -42,13 +42,13 @@ export function AccountMenu({ user, identityOrigin }: { user: Person; identityOr
     <div id={panelId} className="account-panel" aria-label="Аккаунт PNK ID">
       <div className="account-profile">
         <Avatar person={user} identityOrigin={identityOrigin} />
-        <div><strong>{user.name}</strong><span>PNK ID</span></div>
+        <div><strong>{user.name}</strong>{(user.email || user.isGuest) && <span>{user.email || "Гость"}</span>}</div>
       </div>
       <div className="account-actions">
-        <a className="account-action" href={`/api/auth/start?${switchAccount}`}><i><Icon name="PlusIcon" /></i> Войти в другой аккаунт</a>
-        <form action="/api/auth/logout" method="post"><button className="account-action"><i><Icon name="LogOutIcon" /></i> Выйти из Together</button></form>
+        <a className="account-action" href={`/api/auth/start?${user.isGuest ? new URLSearchParams({ next: pathname }) : switchAccount}`}><i><Icon name="PlusIcon" /></i> {user.isGuest ? "Войти через PNK ID" : "Добавить аккаунт"}</a>
+        {!user.isGuest && <form action="/api/auth/logout" method="post"><button className="account-action"><i><Icon name="LogOutIcon" /></i> Выйти из Together</button></form>}
       </div>
-      <a className="account-action account-manage" href={new URL("/cabinet", identityOrigin).href}><Icon name="SettingsIcon" /> Управление аккаунтом</a>
+      {!user.isGuest && <a className="account-action account-manage" href={new URL("/cabinet", identityOrigin).href}><Icon name="SettingsIcon" /> Управление аккаунтом</a>}
       <div className="account-links">
         <a href={new URL("/legal/privacy", identityOrigin).href}>Конфиденциальность</a>
         <span aria-hidden="true">·</span>

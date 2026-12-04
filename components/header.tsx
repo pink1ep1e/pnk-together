@@ -3,9 +3,9 @@ import { Brand } from "./brand";
 import { Icon } from "./icon";
 import { AccountMenu } from "./account-menu";
 import { loginHref } from "@/lib/config";
-import type { Person } from "@/lib/room";
+import type { AccountPerson } from "@/lib/room";
 
-export function Header({ user, identityOrigin, next, landing = false, room = false, roomTools }: { user: Person | null; identityOrigin: string; next?: string; landing?: boolean; room?: boolean; roomTools?: ReactNode }) {
+export function Header({ user, identityOrigin, next, landing = false, room = false, roomTools }: { user: AccountPerson | null; identityOrigin: string; next?: string; landing?: boolean; room?: boolean; roomTools?: ReactNode }) {
   return <header className={`site-header${landing ? " site-header-landing nav" : ""}${room ? " site-header-room" : ""}`}>
     <a className="skip" href="#main">К содержимому</a>
     <div className="header-inner wrap">

@@ -267,6 +267,8 @@ h1, h2, h3, p { margin: 0; }
 .chat-emojis { position: absolute; z-index: 2; inset: auto auto calc(100% + 8px) 0; max-width: 100%; display: grid; grid-template-columns: repeat(6, minmax(0, 36px)); padding: 7px; border-radius: 14px; background: #242732; box-shadow: 0 8px 24px #0007; }
 .chat-emojis button { height: 36px; border-radius: 8px; font-size: 20px; }
 .room-settings-card { margin-bottom: 6px; padding: 6px; border-radius: 14px; background: var(--field); }
+.guest-name { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.guest-name .id-field { flex: 1 1 145px; }
 .room-settings-card h2 { display: flex; justify-content: space-between; padding: 7px 10px; font-size: 14px; }
 .room-settings-card h2 span, .role-label, .participant-time { color: var(--muted); font-size: 12px; }
 .participant { display: flex; gap: 9px; align-items: center; padding: 7px 10px; font-size: 14px; }

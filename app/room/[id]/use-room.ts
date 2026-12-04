@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
-import type { ChatMessage, EpisodeCommand, MessageCommand, PlaybackCommand, RoomPerson, RoomPlayback, Snapshot, WatchPosition, WatchSample } from "@/lib/room";
+import type { ChatMessage, EpisodeCommand, GuestNameCommand, MessageCommand, Person, PlaybackCommand, RoomPerson, RoomPlayback, Snapshot, WatchPosition, WatchSample } from "@/lib/room";
 
 function mergeMessages(existing: ChatMessage[], incoming: ChatMessage[]) {
   return [...new Map([...existing, ...incoming].map((item) => [item.id, item])).values()]
@@ -66,6 +66,14 @@ export function useRoom(roomId: string) {
     socket.on("session:expired", () => setStatus("expired"));
     socket.on("room:playback", apply);
     socket.on("room:people", setPeople);
+    socket.on("room:profile", (profile: Person) => {
+      setPeople((members) => members.map((person) => person.id === profile.id ? { ...person, name: profile.name } : person));
+      setMessages((old) => old.map((message) => ({
+        ...message,
+        author: message.author.id === profile.id ? profile : message.author,
+        replyTo: message.replyTo?.author.id === profile.id ? { ...message.replyTo, author: profile } : message.replyTo,
+      })));
+    });
     socket.on("room:position", (id: string, watching: WatchPosition) => {
       setPeople((members) => members.map((person) => person.id === id && (person.watching?.updatedAt ?? 0) <= watching.updatedAt
         ? { ...person, watching } : person));
@@ -81,7 +89,7 @@ export function useRoom(roomId: string) {
     };
   }, [roomId, apply]);
 
-  const send = useCallback(async (event: string, input: PlaybackCommand | EpisodeCommand | MessageCommand | string) => {
+  const send = useCallback(async (event: string, input: PlaybackCommand | EpisodeCommand | MessageCommand | GuestNameCommand | string) => {
     const socket = conn.current;
     if (!socket?.connected) {
       setError("Нет подключения к комнате. Попробуйте ещё раз.");

@@ -46,7 +46,8 @@ export function bindRooms(io) {
       if (!session) return next(new Error("auth"));
       const room = await db.room.findUnique({ where: { id: roomId } });
       if (!room) return next(new Error("room"));
-      Object.assign(socket.data, { token, roomId, user: session.user, owner: room.ownerId === session.user.id });
+      const { id, name, isGuest } = session.user;
+      Object.assign(socket.data, { token, roomId, user: { id, name }, isGuest, owner: !isGuest && room.ownerId === id });
       next();
     } catch (error) {
       console.error("Room handshake failed", error);
@@ -55,9 +56,11 @@ export function bindRooms(io) {
   });
 
   io.on("connection", (socket) => {
-    const { roomId, user, owner, token } = socket.data;
+    const { roomId, user, owner, token, isGuest } = socket.data;
+    const personalRoom = `user:${user.id}`;
     const channel = io.to(roomId);
     socket.join(roomId);
+    socket.join(personalRoom);
     let lastMessage = 0;
     let lastPosition = 0;
 
@@ -80,7 +83,7 @@ export function bindRooms(io) {
       socket.on(event, async (input, ack) => {
         if (typeof ack !== "function") return;
         try {
-          if (!await active()) return ack({ error: "Войдите снова через PNK ID." });
+          if (!await active()) return ack({ error: "Сессия истекла. Обновите комнату." });
           ack(await work(input));
         } catch (error) {
           console.error(event, error);
@@ -100,6 +103,23 @@ export function bindRooms(io) {
     });
 
     handle("room:clock", () => ({ now: Date.now() }));
+    handle("room:guest-name", async (input) => {
+      if (!isGuest) return { error: "Имя аккаунта меняется в PNK ID." };
+      const name = typeof input?.name === "string" ? input.name.trim().replace(/\s+/gu, " ") : "";
+      if (!name || Array.from(name).length > 32 || /[\p{Cc}\p{Cf}]/u.test(name)) {
+        return { error: "Введите имя длиной от 1 до 32 символов." };
+      }
+      if (name === user.name) return {};
+      await db.user.update({ where: { id: user.id }, data: { name } });
+      const changed = { id: user.id, name };
+      const rooms = new Set();
+      for (const client of await io.in(personalRoom).fetchSockets()) {
+        client.data.user.name = name;
+        rooms.add(client.data.roomId);
+      }
+      io.to([...rooms]).emit("room:profile", changed);
+      return {};
+    });
     socket.on("room:position", (input) => {
       const now = Date.now();
       if (now - lastPosition < 700 || typeof input?.sourceUrl !== "string" || input.sourceUrl.length > 2048
