@@ -8,7 +8,7 @@ export type WatchReport = WatchSample & { playing: boolean; version: number };
 export type RoomPerson = Person & { watching?: WatchPosition };
 export type Playback = { playing: boolean; position: number; changedAt: number; version: number };
 export type RoomPlayback = Playback & { source: Source; change?: PlaybackCommand["kind"] };
-export type RoomInfo = { id: string; title: string; ownerId: string; source: Source };
+export type RoomInfo = { id: string; title: string; ownerId: string; source: Source; position: number };
 export type MessagePreview = { id: string; text: string; author: Person };
 export type ChatMessage = MessagePreview & { createdAt: string; replyTo?: MessagePreview | null };
 export type MessageCommand = { text: string; replyToId?: string };
@@ -32,8 +32,7 @@ export function matchesSeek(position: number, target: number) {
   return Math.abs(position - target) < 0.8;
 }
 
-export function nativePlaybackCommand(state: Playback, mode: string, position: number, duration: number, now: number,
-  inferSeek = true): PlaybackCommand | undefined {
+export function nativePlaybackCommand(state: Playback, mode: string, position: number, duration: number, now: number): PlaybackCommand | undefined {
   if (!Number.isFinite(position) || position < 0) return;
   if (mode === "ended") {
     if (state.playing) return { kind: "ended", position: duration > 0 ? duration : position, version: state.version };
@@ -43,7 +42,6 @@ export function nativePlaybackCommand(state: Playback, mode: string, position: n
   if ((mode === "playing") !== state.playing) {
     return { kind: mode === "playing" ? "play" : "pause", position, version: state.version };
   }
-  if (!inferSeek) return;
   const expected = roomTime(state, now);
   const target = duration > 0 ? Math.min(expected, duration) : expected;
   if (Math.abs(position - target) > (state.playing ? 1.65 : 0.35)) {
@@ -51,14 +49,8 @@ export function nativePlaybackCommand(state: Playback, mode: string, position: n
   }
 }
 
-export function shouldAlignKodik(state: RoomPlayback, gap: number, { started, initial, explicit, playing, sinceSeek }: {
-  started: boolean; initial: boolean; explicit: boolean; playing: boolean; sinceSeek: number;
-}) {
-  if (!started || !Number.isFinite(gap)) return false;
-  if (explicit) return gap > 0.75;
-  if (!state.playing) return false;
-  if (initial) return gap > 0.75;
-  return playing && gap > 10 && sinceSeek >= 8000;
+export function kodikSeekTarget(state: RoomPlayback, lastSeekVersion: number) {
+  if (state.change === "seek" && state.version > lastSeekVersion) return { position: state.position, version: state.version };
 }
 
 export function parsePlaybackTime(value: string) {

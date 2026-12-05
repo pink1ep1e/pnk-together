@@ -72,7 +72,7 @@ function loadSDK(url: string, available: () => boolean) {
   return task;
 }
 
-export function attachPlayer(source: Source, mount: HTMLElement, events: Events) {
+export function attachPlayer(source: Source, mount: HTMLElement, events: Events, startPosition = 0) {
   if (source.provider === "file") {
     const video = document.createElement("video");
     video.playsInline = true;
@@ -265,7 +265,7 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
   } else if (source.provider === "kodik") {
     let activeSource = source;
     let reported: Source | null = null;
-    let time = 0;
+    let time = startPosition;
     let duration = 0;
     let ready = false;
     let hasPlayed = false;
@@ -308,8 +308,8 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
         }
       }
       if (key === "kodik_player_duration_update" && Number.isFinite(value)) duration = value;
-      if (["kodik_player_time", "kodik_player_time_update", "kodik_player_seek"].includes(key) && Number.isFinite(value)) time = value;
-      if (key === "kodik_player_seek") events.status("seeked");
+      // Kodik uses the same seek event for internal jumps and user actions.
+      if (["kodik_player_time", "kodik_player_time_update"].includes(key) && Number.isFinite(value)) time = value;
       if (key === "kodik_player_play" || key === "kodik_player_video_started" && !hasPlayed) {
         hasPlayed = true;
         events.status("playing");
@@ -328,6 +328,7 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
       const resolved = parseSource(actual);
       if (resolved?.provider !== "kodik") throw new Error("Invalid Kodik player");
       const embed = new URL(resolved.url);
+      if (startPosition >= 1) embed.searchParams.set("start_from", String(Math.floor(startPosition)));
       if (catalog) {
         reported = kodikSelection(source.url, { season: catalog.season, episode: catalog.episode,
           translation: { id: catalog.translation } });
