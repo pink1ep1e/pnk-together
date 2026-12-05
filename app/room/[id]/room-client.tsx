@@ -8,7 +8,7 @@ import { Avatar } from "@/components/avatar";
 import { RoomAttendees } from "@/components/room-attendees";
 import { loginHref } from "@/lib/config";
 import { attachPlayer, type Player } from "@/lib/player";
-import { nativeControlKind, nativePlaybackCommand, roomTime, type AccountPerson, type Playback, type PlaybackCommand, type RoomInfo, type RoomPerson } from "@/lib/room";
+import { matchesSeek, nativeControlKind, nativePlaybackCommand, roomTime, type AccountPerson, type Playback, type PlaybackCommand, type RoomInfo, type RoomPerson } from "@/lib/room";
 import { useRoom } from "./use-room";
 import { RoomChat } from "./room-chat";
 
@@ -20,7 +20,7 @@ function formatTime(seconds: number) {
 }
 
 export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; user: AccountPerson; identityOrigin: string }) {
-  const { playback, messages, people, status, error, send, sharePosition, clock, epoch } = useRoom(room.id);
+  const { playback, latest, messages, people, status, error, send, sharePosition, clock, epoch } = useRoom(room.id);
   const owner = !user.isGuest && room.ownerId === user.id;
   const profile = { ...user, name: people.find(({ id }) => id === user.id)?.name ?? user.name };
   const { provider, url } = playback?.source ?? room.source;
@@ -60,12 +60,12 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const [copied, setCopied] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
   const inviteUrl = useRef<HTMLInputElement>(null);
-  const latest = useRef(playback);
-  latest.current = playback;
   const blockedRef = useRef(blocked);
   blockedRef.current = blocked;
   const nativeSyncUntil = useRef(0);
   const nativeReplies = useRef<Partial<Record<"playing" | "paused" | "seeked", number>>>({});
+  const expectedSeek = useRef(0);
+  const pendingSeek = useRef<{ position: number; sourceUrl: string } | null>(null);
   const nativeRequest = useRef<Promise<boolean> | null>(null);
   const nativeInFlight = useRef<PlaybackCommand | undefined>(undefined);
   const nativeIntent = useRef<{ kind: PlaybackCommand["kind"]; version: number; resumeAt?: number } | null>(null);
@@ -132,6 +132,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     adStart.current = null;
     nativeSyncUntil.current = 0;
     nativeReplies.current = {};
+    pendingSeek.current = null;
     nativeRequest.current = null;
     nativeInFlight.current = undefined;
     nativeIntent.current = null;
@@ -157,10 +158,14 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
         if (value !== "seeked") mode.current = adEnded ? ad?.contentState ?? "buffering" : value;
         if (embeddedFrame && state && previous !== "advertising" && previous !== "ad-pending"
           && (value === "playing" || value === "paused" || value === "seeked")) {
-          const expected = Date.now() < (nativeReplies.current[value] ?? 0);
-          delete nativeReplies.current[value];
+          const position = player.current?.time() ?? NaN;
+          const expected = Date.now() < (nativeReplies.current[value] ?? 0)
+            && (value !== "seeked" || matchesSeek(position, expectedSeek.current));
+          if (value !== "seeked" || expected) delete nativeReplies.current[value];
           const kind = nativeControlKind(state, value, contentMode.current, expected, contentStarted.current);
-          if (kind && (kind !== "seek" || !nativeIntent.current)) {
+          if (kind === "seek" && Number.isFinite(position)) {
+            pendingSeek.current = { position, sourceUrl: player.current?.source?.()?.url ?? frameSource.url };
+          } else if (kind && kind !== "seek") {
             nativeIntent.current = { kind, version: state.version, resumeAt: kind === "play" && firstPlayback ? state.position : undefined };
           } else if (!expected && value === "paused" && !state.playing && contentMode.current === "playing") {
             const inFlight = nativeInFlight.current;
@@ -191,7 +196,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
       error() { if (active) { clearTimeout(timer); setMediaError(true); } },
     });
     return () => { active = false; clearTimeout(timer); player.current = null; cleanup(); };
-  }, [frameSource, owner, retry]);
+  }, [frameSource, latest, owner, retry]);
 
   const playLocal = useCallback((adapter: Player) => {
     const handleError = (reason: unknown) => {
@@ -204,7 +209,8 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const sync = useCallback((force = false) => {
     const adapter = player.current;
     const state = latest.current;
-    if (!adapter || !state || (!force && nativeRequest.current) || (nativeIntent.current?.version ?? -1) >= state.version) return;
+    if (!adapter || !state || pendingSeek.current?.sourceUrl === state.source.url || nativeInFlight.current?.kind === "seek"
+      || (!force && nativeRequest.current) || (nativeIntent.current?.version ?? -1) >= state.version) return;
     const observed = adapter.source?.();
     if (switchingFrame.current || (observed && observed.url !== state.source.url)) return;
     const length = adapter.duration();
@@ -227,6 +233,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     }
 
     if (!startingEmbed && gap > tolerance) {
+      expectedSeek.current = target;
       expect("seeked");
       adapter.seek(target);
     }
@@ -240,7 +247,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
       expect("playing");
       playLocal(adapter);
     }
-  }, [clock, embedded, nativeOwner, playLocal]);
+  }, [clock, embedded, latest, nativeOwner, playLocal]);
   syncNow.current = sync;
 
   const version = playback?.version;
@@ -277,7 +284,8 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
       if (Number.isFinite(time) && now - lastSharedAt.current >= 1000) {
         lastSharedAt.current = now;
         sharePosition({ sourceUrl: localSource.url, position: time, advertising: isAd,
-          playing: mode.current === "playing" && !catchUpPending.current && now >= nativeSyncUntil.current, version: state.version });
+          playing: mode.current === "playing" && !catchUpPending.current && !pendingSeek.current
+            && nativeInFlight.current?.kind !== "seek" && now >= nativeSyncUntil.current, version: state.version });
       }
       const sourceChanged = observed && observed.url !== state.source.url;
       if (sourceChanged && !owner) {
@@ -291,14 +299,16 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
         return;
       }
       unexpectedSource.current = null;
-      if (!embedded || nativeRequest.current || anchoringAfterAd.current) return;
+      if (nativeRequest.current || anchoringAfterAd.current) return;
       const intent = nativeIntent.current;
       if (intent && intent.version > state.version) return;
       nativeIntent.current = null;
-      if (intent?.version === state.version && intent.kind === "seek" && !Number.isFinite(time)) return;
-      const command = sourceChanged ? undefined : intent?.version === state.version
+      const seek = pendingSeek.current;
+      const command = sourceChanged || isAd ? undefined : intent?.version === state.version
         ? { kind: intent.kind, position: intent.resumeAt ?? time, version: state.version }
-        : nativeOwner && now >= nativeSyncUntil.current && contentStarted.current
+        : seek?.sourceUrl === state.source.url
+          ? { kind: "seek" as const, position: seek.position, version: state.version }
+          : nativeOwner && now >= nativeSyncUntil.current && contentStarted.current
           ? nativePlaybackCommand(state, mode.current, time, total, now + clock.current) : undefined;
       if (!sourceChanged && !command) return;
       let request;
@@ -309,6 +319,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
           playing: mode.current === "playing" || isAd,
         });
       } else if (command) {
+        if (command.kind === "seek") pendingSeek.current = null;
         nativeInFlight.current = command;
         request = send("room:playback", command);
       } else return;
@@ -318,6 +329,11 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
           nativeRequest.current = null;
           nativeInFlight.current = undefined;
           if (!sent && nativeIntent.current && nativeIntent.current.version > (latest.current?.version ?? -1)) nativeIntent.current = null;
+          const confirmed = latest.current;
+          if (sent && seek && command?.kind === "seek" && !pendingSeek.current && confirmed?.source.url === seek.sourceUrl
+            && confirmed.position !== seek.position) {
+            pendingSeek.current = seek;
+          }
           if (command?.kind === "play" && intent?.resumeAt !== undefined && Math.abs(time - intent.resumeAt) > 0.6) {
             catchUpPending.current = true;
             syncNow.current();
@@ -329,7 +345,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     const display = window.setInterval(sample, 250);
     const resync = window.setInterval(() => sync(), 1500);
     return () => { clearInterval(display); clearInterval(resync); };
-  }, [clock, embedded, frameSource, nativeOwner, owner, ready, send, sharePosition, status, sync]);
+  }, [clock, embedded, frameSource, latest, nativeOwner, owner, ready, send, sharePosition, status, sync]);
 
   useEffect(() => {
     const updateFullscreen = () => setIsFullscreen(document.fullscreenElement === fullscreen.current);
@@ -383,10 +399,14 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   }
 
   function commitSeek() {
-    if (seekValue.current === null) return;
-    command("seek", seekValue.current);
+    const target = seekValue.current;
     seekValue.current = null;
     setSeeking(null);
+    const state = latest.current;
+    if (target === null || !state) return;
+    pendingSeek.current = { position: target, sourceUrl: state.source.url };
+    player.current?.seek(target);
+    setPosition(target);
   }
 
   function changeVolume(value: number, mute: boolean) {

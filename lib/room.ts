@@ -28,6 +28,10 @@ export function nativeControlKind(state: Playback, event: string, lastContentMod
   if (event === "seeked" && started) return "seek";
 }
 
+export function matchesSeek(position: number, target: number) {
+  return Math.abs(position - target) < 0.8;
+}
+
 export function nativePlaybackCommand(state: Playback, mode: string, position: number, duration: number, now: number): PlaybackCommand | undefined {
   if (!Number.isFinite(position) || position < 0) return;
   if (mode === "ended") {

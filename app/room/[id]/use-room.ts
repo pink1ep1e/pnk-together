@@ -14,13 +14,16 @@ export function useRoom(roomId: string) {
   const clock = useRef(0);
   const [epoch, setEpoch] = useState(0);
   const [playback, setPlayback] = useState<RoomPlayback | null>(null);
+  const latest = useRef<RoomPlayback | null>(null);
   const [people, setPeople] = useState<RoomPerson[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [status, setStatus] = useState<"connecting" | "online" | "offline" | "expired" | "room-expired">("connecting");
   const [error, setError] = useState("");
 
   const apply = useCallback((update: RoomPlayback) => {
-    setPlayback((old) => !old || update.version > old.version ? update : old);
+    if (latest.current && update.version <= latest.current.version) return;
+    latest.current = update;
+    setPlayback(update);
   }, []);
 
   useEffect(() => {
@@ -122,5 +125,5 @@ export function useRoom(roomId: string) {
     conn.current?.volatile.emit("room:position", sample);
   }, []);
 
-  return { playback, people, messages, status, error, send, sharePosition, clock, epoch };
+  return { playback, latest, people, messages, status, error, send, sharePosition, clock, epoch };
 }
