@@ -365,7 +365,7 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
       if (key === "kodik_player_advert_ended") {
         seekCandidate = null;
         clockJumpAt = 0;
-        events.status("ad-ended");
+        events.status("ad-ended", { contentState: playing ? "playing" : "paused" });
       }
     }
     const load = () => { if (iframe.getAttribute("src")) markReady(); };

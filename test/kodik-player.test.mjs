@@ -8,6 +8,7 @@ test("Kodik confirms native seeks in either event order and suppresses API echoe
   const browser = Object.assign(new EventTarget(), { setInterval: () => 1, clearInterval() {} });
   const frame = Object.assign(new EventTarget(), { contentWindow: { postMessage() {} }, remove() {} });
   const states = [];
+  const adStates = [];
   let time = 1000;
   let player;
   t.mock.method(Date, "now", () => time);
@@ -22,7 +23,9 @@ test("Kodik confirms native seeks in either event order and suppresses API echoe
   }
 
   const detach = attachPlayer({ provider: "kodik", url }, { append() {} }, {
-    ready(value) { player = value; }, status(state) { states.push(state); }, blocked() {}, error() {},
+    ready(value) { player = value; },
+    status(state, detail) { states.push(state); if (state === "ad-ended") adStates.push(detail.contentState); },
+    blocked() {}, error() {},
   });
   try {
     receive("play");
@@ -45,6 +48,11 @@ test("Kodik confirms native seeks in either event order and suppresses API echoe
     time += 1500;
     receive("seek", { time: 90 });
     assert.deepEqual(states, ["playing", "seeked", "seeked"]);
+
+    receive("advert_ended");
+    receive("pause");
+    receive("advert_ended");
+    assert.deepEqual(adStates, ["playing", "paused"]);
   } finally {
     detach();
     delete globalThis.window;
