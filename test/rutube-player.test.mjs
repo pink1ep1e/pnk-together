@@ -70,6 +70,12 @@ function expectRUTUBEToWaitForContent(playThroughApi, resume = "state") {
     receive("player:changeState", { state: "pause" });
     assert.deepEqual(states[3], ["paused", undefined]);
     receive("player:currentTime", { time: 23 });
+    receive("player:changeState", { state: "buffering" });
+    receive("player:currentTime", { time: 25 });
+    receive("player:currentTime", { time: 25.25 });
+    assert.deepEqual(states.at(-1), ["buffering", undefined]);
+    receive("player:currentTime", { time: 25.5 });
+    assert.deepEqual(states.at(-1), ["playing", undefined]);
     const episode = "0123456789abcdef0123456789abcdef";
     receive("player:init", { videoId: episode });
     assert.deepEqual(adapter.source(), { provider: "rutube", url: `${origin}/play/embed/${episode}` });

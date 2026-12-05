@@ -93,7 +93,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const nativeRequest = useRef<Promise<boolean> | null>(null);
   const prerollStarted = useRef(false);
   const nativeInFlight = useRef<PlaybackCommand | undefined>(undefined);
-  const nativeIntent = useRef<{ kind: PlaybackCommand["kind"]; version: number; resumeAt?: number } | null>(null);
+  const nativeIntent = useRef<{ kind: PlaybackCommand["kind"]; version: number; resumeAt?: number; publishAfter?: number } | null>(null);
   const ended = useRef<() => void>(() => {});
   const adChanged = useRef<(value: "advertising" | "ad-ended", preroll?: boolean) => void>(() => {});
 
@@ -207,7 +207,9 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
           if (kind === "seek" && Number.isFinite(position)) {
             pendingSeek.current = { position, sourceUrl: player.current?.source?.()?.url ?? frameSource.url };
           } else if (kind && kind !== "seek") {
-            nativeIntent.current = { kind, version: state.version, resumeAt: !kodikFrame && kind === "play" && firstPlayback ? state.position : undefined };
+            nativeIntent.current = { kind, version: state.version,
+              resumeAt: !kodikFrame && kind === "play" && firstPlayback ? state.position : undefined,
+              publishAfter: rutubeFrame && kind === "pause" ? Date.now() + 850 : undefined };
           } else if (!expected && value === "paused" && !state.playing && contentMode.current === "playing") {
             const inFlight = nativeInFlight.current;
             if (inFlight?.kind === "play" && inFlight.version === state.version) {
@@ -225,6 +227,8 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
           }
         }
         if (value === "playing") delete nativeReplies.current.paused;
+        if (rutubeFrame && nativeIntent.current?.publishAfter &&
+          (value === "playing" || value === "advertising" || value === "ad-pending")) nativeIntent.current = null;
         if (mode.current === "playing" || mode.current === "paused") contentMode.current = mode.current;
         if (value !== "seeked") setAdvertising(value === "advertising" || value === "ad-pending");
         if (rutubeFrame && owner && state && !state.playing && !contentStarted.current && !prerollStarted.current
@@ -417,7 +421,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
         && (!kodikPauseSync.current.acknowledged || now < kodikPauseSync.current.until)) return;
       if (nativeRequest.current || anchoringAfterAd.current) return;
       const intent = nativeIntent.current;
-      if (intent && intent.version > state.version) return;
+      if (intent && (intent.version > state.version || now < (intent.publishAfter ?? 0))) return;
       nativeIntent.current = null;
       const seek = pendingSeek.current;
       const stillPausingKodik = state.source.provider === "kodik" && state.playing && intent?.kind === "pause"

@@ -190,6 +190,8 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
     let rollActive = false;
     let adClock: number | undefined;
     let contentState: ContentState = "paused";
+    let advancing = 0;
+    let needsPlaybackState = true;
     const send = (type: string, data = {}) => iframe.contentWindow?.postMessage(JSON.stringify({ type, data }), url.origin);
     const player: Player = {
       play: () => send("player:play"),
@@ -205,6 +207,8 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
       adPending = false;
       rollActive = false;
       adClock = undefined;
+      advancing = 0;
+      needsPlaybackState = state === "paused";
       if (resumed) events.status("ad-ended", { contentState });
       else events.status(contentState);
     }
@@ -223,7 +227,14 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
         }
         if (type === "player:ready") events.ready(player);
         if (type === "player:currentTime" && Number.isFinite(data?.time) && data.time >= 0) {
-          if (!advertising && !adPending) time = data.time;
+          if (!advertising && !adPending) {
+            const advance = data.time - time;
+            time = data.time;
+            if (needsPlaybackState && advance > 0) {
+              advancing = advance <= 1.5 ? advancing + 1 : 0;
+              if (advancing >= 2) reportContent("playing");
+            }
+          }
           else if (!rollActive) {
             // Some embeds resume the content clock without emitting adEnd or changeState.
             const previous = adClock;
@@ -260,12 +271,17 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
           } else if ((data?.state === "pause" || data?.state === "paused") && !advertising && !adPending) {
             // The player can publish a pause while switching between prerolls.
             reportContent("paused");
-          } else if (data?.state === "buffering") {
-            if (!advertising && !adPending) events.status("buffering");
+          } else if (data?.state === "buffering" || data?.state === "seeking") {
+            if (!advertising && !adPending) {
+              needsPlaybackState = true;
+              advancing = 0;
+              if (data.state === "buffering") events.status("buffering");
+            }
           } else if (data?.state === "seeked") {
             if (!advertising && !adPending) events.status("seeked");
           }
         }
+        if (type === "player:playStart" && (advertising || adPending)) reportContent("playing");
         if (type === "player:playComplete" && !advertising && !adPending
           && (duration <= 0 || time >= duration - 3)) events.status("ended");
         if (type === "player:error") events.error();
