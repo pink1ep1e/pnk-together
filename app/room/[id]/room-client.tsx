@@ -43,6 +43,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const contentMode = useRef<"playing" | "paused">("paused");
   const contentStarted = useRef(false);
   const catchUpPending = useRef(false);
+  const rutubeSeekUntil = useRef(0);
   const syncNow = useRef<() => void>(() => {});
   const adStart = useRef<Playback | null>(null);
   const anchoringAfterAd = useRef(false);
@@ -155,6 +156,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     contentMode.current = "paused";
     contentStarted.current = false;
     catchUpPending.current = false;
+    rutubeSeekUntil.current = 0;
     adStart.current = null;
     nativeSyncUntil.current = 0;
     kodikPauseSync.current = null;
@@ -197,7 +199,8 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
           const pause = kodikPauseSync.current;
           const restoringPause = kodikFrame && pause?.version === state.version && Date.now() < pause.until;
           if (kodikFrame && pause?.version === state.version && value === "paused") pause.acknowledged = true;
-          const expected = restoringPause || (Date.now() < (nativeReplies.current[value] ?? 0)
+          const expectedRutubePause = rutubeFrame && value === "paused" && state.playing && Date.now() < rutubeSeekUntil.current;
+          const expected = restoringPause || expectedRutubePause || (Date.now() < (nativeReplies.current[value] ?? 0)
             && (value !== "seeked" || rutubeFrame || matchesSeek(position, expectedSeek.current)));
           if (value !== "seeked" || expected) delete nativeReplies.current[value];
           const kind = nativeControlKind(state, value, contentMode.current, expected, contentStarted.current);
@@ -300,7 +303,8 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     catchUpPending.current = false;
     const gap = Math.abs(adapter.time() - target);
     const startingEmbed = embedded && state.playing && !contentStarted.current;
-    const tolerance = recovering && state.source.provider === "rutube" ? 1.25
+    const rutube = state.source.provider === "rutube";
+    const tolerance = rutube ? (recovering || force ? (state.change === "seek" && !recovering ? 0.65 : 1.25) : 5)
       : recovering ? 0.04 : nativeOwner ? (state.playing ? 1.25 : 0.35)
       : force ? 0.04 : state.playing ? 1.25 : 0.6;
     function expect(event: "playing" | "paused" | "seeked") {
@@ -340,10 +344,10 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
         drift.correctedAt = now;
         drift.driftSince = 0;
       }
-    } else if (!startingEmbed && gap > tolerance) {
+    } else if (!startingEmbed && gap > tolerance && (!rutube || Date.now() >= rutubeSeekUntil.current)) {
       expectedSeek.current = target;
       expect("seeked");
-      if (state.playing && state.source.provider === "rutube") expect("paused");
+      if (state.playing && rutube) rutubeSeekUntil.current = Date.now() + 4000;
       adapter.seek(target);
     }
     if (!state.playing) {
