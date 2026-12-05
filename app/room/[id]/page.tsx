@@ -12,7 +12,7 @@ export default async function RoomPage({ params }: { params: Promise<{ id: strin
   const { id } = await params;
   if (!/^[\w-]{24}$/.test(id)) notFound();
   const record = await db.room.findUnique({
-    where: { id }, select: { id: true, title: true, ownerId: true, source: true, position: true, createdAt: true },
+    where: { id }, select: { id: true, title: true, ownerId: true, source: true, createdAt: true },
   });
   if (!record) notFound();
   if (roomExpiresAt(record.createdAt) <= Date.now()) {

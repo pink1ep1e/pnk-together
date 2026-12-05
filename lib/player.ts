@@ -26,6 +26,7 @@ export type Player = {
   time(): number;
   duration(): number;
   volume(value: number): void;
+  rate?(value: number): void;
   source?(): Source | null;
 };
 
@@ -269,12 +270,23 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
     let duration = 0;
     let ready = false;
     let hasPlayed = false;
+    let playing = false;
+    let rate = 1;
+    let timeAt = 0;
+    let suppressSeekUntil = 0;
+    let seekCandidate: { expected: number; at: number } | null = null;
     const send = (method: string, args = {}) => {
       iframe.contentWindow?.postMessage({ key: "kodik_player_api", value: { method, ...args } }, url.origin);
     };
     const player: Player = {
       play: () => send("play"), pause: () => send("pause"),
-      seek: (seconds) => send("seek", { seconds }), time: () => time, duration: () => duration,
+      seek: (seconds) => {
+        suppressSeekUntil = Date.now() + 3000;
+        seekCandidate = null;
+        send("seek", { seconds });
+      },
+      rate: (speed) => { rate = speed; send("speed", { speed }); },
+      time: () => time, duration: () => duration,
       volume: (volume) => send("volume", { volume }), source: () => activeSource,
     };
     function markReady() {
@@ -303,20 +315,45 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
           activeSource = next;
           if (selectedEpisode) {
             time = 0;
+            timeAt = 0;
+            seekCandidate = null;
+            suppressSeekUntil = Date.now() + 2500;
             duration = 0;
           }
         }
       }
       if (key === "kodik_player_duration_update" && Number.isFinite(value)) duration = value;
-      // Kodik uses the same seek event for internal jumps and user actions.
-      if (["kodik_player_time", "kodik_player_time_update"].includes(key) && Number.isFinite(value)) time = value;
+      const now = Date.now();
+      if (key === "kodik_player_seek" && hasPlayed && timeAt && now >= suppressSeekUntil) {
+        // The seek event may contain the old position. Confirm the jump with the content clock.
+        seekCandidate ??= { expected: time + (playing ? (now - timeAt) * rate / 1000 : 0), at: now };
+        send("get_time");
+      }
+      if (["kodik_player_time", "kodik_player_time_update"].includes(key) && Number.isFinite(value) && value >= 0) {
+        time = value;
+        timeAt = now;
+        if (seekCandidate) {
+          const age = now - seekCandidate.at;
+          if (age > 1800) seekCandidate = null;
+          else if (Math.abs(time - seekCandidate.expected - (playing ? age * rate / 1000 : 0)) > 2) {
+            seekCandidate = null;
+            events.status("seeked");
+          }
+        }
+      }
       if (key === "kodik_player_play" || key === "kodik_player_video_started" && !hasPlayed) {
+        if (!hasPlayed) suppressSeekUntil = now + 2500;
         hasPlayed = true;
+        playing = true;
         events.status("playing");
       }
-      if (key === "kodik_player_pause") events.status("paused");
+      if (key === "kodik_player_pause") { playing = false; events.status("paused"); }
       if (key === "kodik_player_video_ended") events.status("ended");
-      if (key === "kodik_player_advert_ended") events.status("ad-ended");
+      if (key === "kodik_player_advert_ended") {
+        seekCandidate = null;
+        suppressSeekUntil = Math.max(suppressSeekUntil, now + 2500);
+        events.status("ad-ended");
+      }
     }
     const load = () => { if (iframe.getAttribute("src")) markReady(); };
     const controller = new AbortController();

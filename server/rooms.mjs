@@ -171,12 +171,21 @@ export function bindRooms(io) {
       })) return;
 
       const sampledAt = new Date(now);
+      const where = { id: roomId, version: input.version, playing: true, source: { path: ["url"], equals: input.sourceUrl }, changedAt: { lt: sampledAt } };
       const work = (async () => {
         await last?.work;
         if (!await getSession(token)) return;
+        if (parseSource(input.sourceUrl)?.provider !== "kodik") {
+          await db.room.updateMany({ where, data: { position: input.position, changedAt: sampledAt } });
+          return;
+        }
+        // Participant reports update presence. Kodik's persisted clock advances independently.
+        const current = await db.room.findFirst({ where, select: { position: true, changedAt: true } });
+        if (!current) return;
+        const position = Math.min(604800, current.position + (now - current.changedAt.getTime()) / 1000);
         await db.room.updateMany({
-          where: { id: roomId, version: input.version, playing: true, source: { path: ["url"], equals: input.sourceUrl }, changedAt: { lt: sampledAt } },
-          data: { position: input.position, changedAt: sampledAt },
+          where: { ...where, changedAt: current.changedAt },
+          data: { position, changedAt: sampledAt },
         });
       })().catch(console.error);
       checkpoints.set(roomId, { at: now, work });
@@ -225,10 +234,15 @@ export function bindRooms(io) {
       const current = await db.room.findUniqueOrThrow({ where: { id: roomId } });
       if (input.version !== current.version) return { playback: playback(current) };
       if (input.kind === "ended" && !owner) return { playback: playback(current) };
+      const changedAt = new Date();
+      const keepClock = current.source.provider === "kodik" && (input.kind === "play" || input.kind === "pause");
+      const position = keepClock
+        ? Math.min(604800, current.position + (current.playing ? Math.max(0, changedAt.getTime() - current.changedAt.getTime()) / 1000 : 0))
+        : input.position;
       const data = {
         playing: input.kind === "seek" ? current.playing : input.kind === "play",
-        position: input.position,
-        changedAt: new Date(),
+        position,
+        changedAt,
         version: current.version + 1,
       };
       const result = await db.room.updateMany({ where: { id: roomId, version: current.version }, data });
@@ -236,7 +250,8 @@ export function bindRooms(io) {
         const latest = await db.room.findUniqueOrThrow({ where: { id: roomId } });
         return { playback: playback(latest) };
       }
-      const next = { ...playback({ ...data, source: current.source }), change: input.kind };
+      const next = { ...playback({ ...data, source: current.source }), change: input.kind,
+        ...(input.kind === "seek" && current.source.provider === "kodik" ? { seekedBy: socket.id } : {}) };
       channel.emit("room:playback", next);
       return { playback: next };
     });

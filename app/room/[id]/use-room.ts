@@ -22,8 +22,9 @@ export function useRoom(roomId: string) {
 
   const apply = useCallback((update: RoomPlayback) => {
     if (latest.current && update.version <= latest.current.version) return;
-    latest.current = update;
-    setPlayback(update);
+    const state = update.seekedBy ? { ...update, localSeek: update.seekedBy === conn.current?.id } : update;
+    latest.current = state;
+    setPlayback(state);
   }, []);
 
   useEffect(() => {

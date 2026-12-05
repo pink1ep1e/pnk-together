@@ -9,7 +9,7 @@ import { RoomAttendees } from "@/components/room-attendees";
 import { loginHref } from "@/lib/config";
 import { attachPlayer, type KodikCatalog, type Player } from "@/lib/player";
 import { kodikSelection, sameKodikTitle } from "@/lib/media-source.mjs";
-import { kodikSeekTarget, matchesSeek, nativeControlKind, nativePlaybackCommand, parsePlaybackTime, roomTime, type AccountPerson, type Playback, type PlaybackCommand, type RoomInfo, type RoomPerson } from "@/lib/room";
+import { kodikDriftRate, kodikSeekTarget, matchesSeek, nativeControlKind, nativePlaybackCommand, roomTime, type AccountPerson, type Playback, type PlaybackCommand, type RoomInfo, type RoomPerson } from "@/lib/room";
 import { useRoom } from "./use-room";
 import { RoomChat } from "./room-chat";
 import { SeriesMenu } from "./series-menu";
@@ -55,7 +55,6 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const [mediaError, setMediaError] = useState(false);
   const [retry, setRetry] = useState(0);
   const [position, setPosition] = useState(0);
-  const [syncTime, setSyncTime] = useState("");
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
@@ -72,6 +71,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const kodikPauseSync = useRef<{ version: number; until: number; acknowledged: boolean } | null>(null);
   const kodikSeekVersion = useRef(-1);
   const kodikPendingSeek = useRef<ReturnType<typeof kodikSeekTarget>>(undefined);
+  const kodikClock = useRef({ rate: 1, driftSince: 0, correctedAt: 0 });
   const nativeReplies = useRef<Partial<Record<"playing" | "paused" | "seeked", number>>>({});
   const expectedSeek = useRef(0);
   const pendingSeek = useRef<{ position: number; sourceUrl: string } | null>(null);
@@ -144,6 +144,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     kodikPauseSync.current = null;
     kodikSeekVersion.current = -1;
     kodikPendingSeek.current = undefined;
+    kodikClock.current = { rate: 1, driftSince: 0, correctedAt: 0 };
     nativeReplies.current = {};
     pendingSeek.current = null;
     nativeRequest.current = null;
@@ -236,11 +237,13 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     const observed = adapter.source?.();
     if (switchingFrame.current || (observed && observed.url !== state.source.url)) return;
     const kodik = state.source.provider === "kodik";
+    const now = Date.now();
+    const serverNow = now + clock.current;
     if (kodik) {
       kodikPendingSeek.current = kodikSeekTarget(state, kodikSeekVersion.current) ?? kodikPendingSeek.current;
     }
     const length = adapter.duration();
-    const expected = roomTime(state, Date.now() + clock.current);
+    const expected = roomTime(state, serverNow);
     const target = length > 0 ? Math.min(expected, length) : expected;
     if (mode.current === "advertising" || mode.current === "ad-pending" || anchoringAfterAd.current
       || (state.playing && (blockedRef.current || (!force && mode.current === "buffering")))) return;
@@ -266,7 +269,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
       || (!force && nativeRequest.current) || (nativeIntent.current?.version ?? -1) >= state.version) return;
     const recovering = catchUpPending.current;
     const explicitKodikSeek = kodik && contentStarted.current ? kodikPendingSeek.current : undefined;
-    if (nativeOwner && !force && !recovering && explicitKodikSeek === undefined) return;
+    if (nativeOwner && !kodik && !force && !recovering) return;
     catchUpPending.current = false;
     const gap = Math.abs(adapter.time() - target);
     const startingEmbed = embedded && state.playing && !contentStarted.current;
@@ -280,6 +283,20 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     }
 
     if (kodik) {
+      const drift = kodikClock.current;
+      const offset = target - adapter.time();
+      const checking = state.playing && mode.current === "playing" && contentStarted.current
+        && serverNow - state.changedAt >= 4000 && now - drift.correctedAt >= 12000;
+      if (!checking || Math.abs(offset) <= 10) drift.driftSince = 0;
+      else if (!drift.driftSince) drift.driftSince = now;
+      const sustained = checking && drift.driftSince > 0 && now - drift.driftSince >= 2500;
+      const autoSeek = sustained && Math.abs(offset) > 20;
+      const rate = explicitKodikSeek || autoSeek || !checking ? 1
+        : sustained || drift.rate !== 1 ? kodikDriftRate(offset, drift.rate) : 1;
+      if (rate !== drift.rate) {
+        drift.rate = rate;
+        adapter.rate?.(rate);
+      }
       if (explicitKodikSeek !== undefined) {
         const { position, version } = explicitKodikSeek;
         kodikPendingSeek.current = undefined;
@@ -287,6 +304,13 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
         if (kodikPaused) kodikPauseSync.current = { version: state.version, until: Date.now() + 1800, acknowledged: true };
         else if (mode.current === "playing") expect("paused");
         adapter.seek(length > 0 ? Math.min(position, length) : position);
+        drift.correctedAt = now;
+        drift.driftSince = 0;
+      } else if (autoSeek) {
+        expect("paused");
+        adapter.seek(target);
+        drift.correctedAt = now;
+        drift.driftSince = 0;
       }
     } else if (!startingEmbed && gap > tolerance) {
       expectedSeek.current = target;
@@ -397,7 +421,8 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
             && !nativeIntent.current) {
             nativeIntent.current = { kind: "pause", version: confirmed.version };
           }
-          if (sent && seek && command?.kind === "seek" && !pendingSeek.current && confirmed?.source.url === seek.sourceUrl
+          if (sent && seek && command?.kind === "seek" && state.source.provider !== "kodik"
+            && !pendingSeek.current && confirmed?.source.url === seek.sourceUrl
             && confirmed.position !== seek.position) {
             pendingSeek.current = seek;
           }
@@ -505,13 +530,6 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const displayTime = seeking ?? position;
   const seekTime = Math.min(displayTime, duration || 1);
   const canControl = ready && online && !!playback && !mediaError;
-  const savedKodikPosition = provider === "kodik" && url === room.source.url && room.position >= 1 ? room.position : null;
-  function seekRoom(target: number | null) {
-    const state = latest.current;
-    if (!state || target === null || !canControl) return;
-    const length = player.current?.duration() || 0;
-    void send("room:playback", { kind: "seek", position: length > 0 ? Math.min(target, length) : target, version: state.version });
-  }
   const showPlay = ready && !mediaError && (needActivation || (canControl && !playing));
   function viewingStatus(person: RoomPerson) {
     const watching = person.watching;
@@ -594,16 +612,6 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
             {!mediaError && advertising && <p className="room-notice" role="status">Пропускайте рекламу кнопкой в плеере, когда она становится доступна.</p>}
             {!mediaError && needActivation && !advertising && <p className="room-notice" role="status">Нажмите Play в плеере, чтобы разрешить запуск видео в этой вкладке.</p>}
           </div>
-          {provider === "kodik" && <form className="room-sync-time" onSubmit={(event) => {
-            event.preventDefault();
-            seekRoom(parsePlaybackTime(syncTime));
-          }}>
-            {savedKodikPosition !== null && <button className="room-saved-time" type="button" disabled={!canControl}
-              onClick={() => seekRoom(savedKodikPosition)}>К сохранённому {formatTime(savedKodikPosition)}</button>}
-            <input aria-label="Время видео" placeholder="0:00" maxLength={14} autoComplete="off"
-              value={syncTime} onChange={(event) => setSyncTime(event.target.value)} />
-            <button type="submit" disabled={!canControl || parsePlaybackTime(syncTime) === null}>Перейти у всех</button>
-          </form>}
         </div>}
       </div>
       <aside className="room-sidebar" aria-label="Чат и настройки комнаты">

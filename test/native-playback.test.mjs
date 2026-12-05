@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { kodikSeekTarget, matchesSeek, nativeControlKind, nativePlaybackCommand, parsePlaybackTime } from "../lib/room.ts";
+import { kodikDriftRate, kodikSeekTarget, matchesSeek, nativeControlKind, nativePlaybackCommand } from "../lib/room.ts";
 
 const paused = { playing: false, position: 0, changedAt: 1000, version: 3 };
 const playing = { ...paused, playing: true, position: 5, version: 4 };
@@ -52,14 +52,14 @@ test("Kodik uses a fixed target for each explicit seek and never reapplies it", 
   assert.deepEqual(kodikSeekTarget(command, 3), { position: 27, version: 4 });
   assert.equal(kodikSeekTarget(command, 4), undefined);
   assert.equal(kodikSeekTarget(command, 5), undefined);
+  assert.equal(kodikSeekTarget({ ...command, localSeek: true }, 3), undefined);
   assert.deepEqual(kodikSeekTarget({ ...command, position: 0, version: 5 }, 4), { position: 0, version: 5 });
 });
 
-test("manual playback time accepts seconds and timecodes", () => {
-  assert.equal(parsePlaybackTime("42"), 42);
-  assert.equal(parsePlaybackTime(" 10:05 "), 605);
-  assert.equal(parsePlaybackTime("1:02:03"), 3723);
-  assert.equal(parsePlaybackTime("0:65"), null);
-  assert.equal(parsePlaybackTime(""), null);
-  assert.equal(parsePlaybackTime("999999"), null);
+test("Kodik nudges only sustained large drift and settles without exact matching", () => {
+  assert.equal(kodikDriftRate(10, 1), 1);
+  assert.equal(kodikDriftRate(12, 1), 1.15);
+  assert.equal(kodikDriftRate(-12, 1), 0.85);
+  assert.equal(kodikDriftRate(6, 1.15), 1.15);
+  assert.equal(kodikDriftRate(3, 1.15), 1);
 });

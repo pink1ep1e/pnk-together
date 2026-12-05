@@ -7,8 +7,8 @@ export type WatchPosition = WatchSample & { updatedAt: number };
 export type WatchReport = WatchSample & { playing: boolean; version: number };
 export type RoomPerson = Person & { watching?: WatchPosition };
 export type Playback = { playing: boolean; position: number; changedAt: number; version: number };
-export type RoomPlayback = Playback & { source: Source; change?: PlaybackCommand["kind"] };
-export type RoomInfo = { id: string; title: string; ownerId: string; source: Source; position: number };
+export type RoomPlayback = Playback & { source: Source; change?: PlaybackCommand["kind"]; seekedBy?: string; localSeek?: boolean };
+export type RoomInfo = { id: string; title: string; ownerId: string; source: Source };
 export type MessagePreview = { id: string; text: string; author: Person };
 export type ChatMessage = MessagePreview & { createdAt: string; replyTo?: MessagePreview | null };
 export type MessageCommand = { text: string; replyToId?: string };
@@ -50,12 +50,11 @@ export function nativePlaybackCommand(state: Playback, mode: string, position: n
 }
 
 export function kodikSeekTarget(state: RoomPlayback, lastSeekVersion: number) {
-  if (state.change === "seek" && state.version > lastSeekVersion) return { position: state.position, version: state.version };
+  if (!state.localSeek && state.change === "seek" && state.version > lastSeekVersion) return { position: state.position, version: state.version };
 }
 
-export function parsePlaybackTime(value: string) {
-  const text = value.trim();
-  if (!/^\d{1,6}(?::[0-5]\d){0,2}$/.test(text)) return null;
-  const seconds = text.split(":").reduce((total, part) => total * 60 + Number(part), 0);
-  return seconds <= 604800 ? seconds : null;
+export function kodikDriftRate(gap: number, current: number) {
+  const magnitude = Math.abs(gap);
+  if (magnitude > 10 || (current !== 1 && magnitude > 3)) return gap > 0 ? 1.15 : 0.85;
+  return 1;
 }
