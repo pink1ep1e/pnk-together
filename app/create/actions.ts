@@ -20,6 +20,6 @@ export async function createRoom(_: string, form: FormData) {
   const title = Array.from(String(form.get("title") ?? "").trim()).slice(0, 80).join("");
   const id = randomBytes(18).toString("base64url");
   await db.room.create({ data: { id, title: title || "Комната просмотра", source, ownerId: user.id,
-    ...mediaInfo(source, form.get("title"), form.get("kind"), form.get("key")) } });
+    ...await mediaInfo(source, form.get("title"), form.get("kind"), form.get("key")) } });
   redirect(`/room/${id}`);
 }

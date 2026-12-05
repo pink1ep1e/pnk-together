@@ -1,4 +1,5 @@
 import { notFound, redirect } from "next/navigation";
+import { AchievementMark } from "@/components/achievement-mark";
 import { Avatar } from "@/components/avatar";
 import { Header } from "@/components/header";
 import { Icon } from "@/components/icon";
@@ -74,7 +75,7 @@ export default async function ProfilePage({ params, searchParams }: {
       new Set(completed.filter((item) => item.seriesKey === key && item.season === 1 && item.episode && item.episode <= count)
         .map((item) => item.episode)).size === count) },
     { asset: "cinema", title: "На большом экране", goal: "Досмотреть «Матрицу», «Интерстеллар» или «Начало»", earned: completed.some((item) => popularFilms.includes(item.key)) },
-  ];
+  ] as const;
   return <>
     <Header user={viewer} identityOrigin={idOrigin} />
     <main className="wrap profile-layout" id="main">
@@ -96,7 +97,7 @@ export default async function ProfilePage({ params, searchParams }: {
       <section className="profile-card">
         <h2>Достижения</h2>
         <ul className="profile-awards">{awards.map((award) => <li key={award.asset} data-earned={award.earned}>
-          <img src={`/trophies/${award.asset}.webp`} alt="" width={64} height={64} />
+          <AchievementMark name={award.asset} />
           <div><strong>{award.title}</strong><small>{award.goal}</small>{award.earned && <span className="visually-hidden">Получено</span>}</div>
         </li>)}</ul>
       </section>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addWatchRange, watchDay, watchDescriptor, watchingStreak } from "../lib/social.mjs";
+import { addWatchRange, mediaInfo, watchDay, watchDescriptor, watchingStreak, watchSeconds } from "../lib/social.mjs";
 
 test("viewing streaks use calendar days in Moscow", () => {
   const today = watchDay(new Date("2026-12-05T22:00:00Z"));
@@ -11,6 +11,17 @@ test("viewing streaks use calendar days in Moscow", () => {
 
 test("watching the same scene twice preserves unique coverage", () => {
   assert.deepEqual(addWatchRange([[0, 40], [70, 90]], 35, 45), [[0, 45], [70, 90]]);
+  assert.deepEqual(addWatchRange([], 0.8, 4.7), [[0.8, 4.7]]);
+});
+
+test("watch time rounds jitter and excludes pauses, ads and seeks", () => {
+  const previous = { at: 1000, position: 15 };
+  const sample = { position: 18.9, playing: true, advertising: false };
+  assert.equal(watchSeconds(sample, previous, 4900), 4);
+  assert.equal(watchSeconds({ ...sample, playing: false }, previous, 4900), 0);
+  assert.equal(watchSeconds({ ...sample, advertising: true }, previous, 4900), 0);
+  assert.equal(watchSeconds({ ...sample, position: 90 }, previous, 4900), 0);
+  assert.equal(watchSeconds({ ...sample, position: 15 }, previous, 4900), 0);
 });
 
 test("changing Kodik translation keeps progress attached to the same episode", () => {
@@ -20,4 +31,16 @@ test("changing Kodik translation keeps progress attached to the same episode", (
   assert.equal(media(13, 1).key, "anime:42897:1:13");
   assert.equal(media(13, 2).key, media(13, 1).key);
   assert.notEqual(media(12, 1).key, media(13, 1).key);
+});
+
+test("a pasted RUTUBE link uses the episode name from the provider", async (t) => {
+  const id = "09630d1500c0ee652ed62028e0b118a5";
+  const source = { provider: "rutube", url: `https://rutube.ru/play/embed/${id}` };
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(url, `https://rutube.ru/api/video/${id}/?format=json`);
+    return Response.json({ title: "Смешарики. Азбука дружбы народов, 1 серия. Лучший лучник" });
+  });
+  const description = watchDescriptor({ source, ...await mediaInfo(source) });
+  assert.equal(description.kind, "episode");
+  assert.equal(description.episode, 1);
 });

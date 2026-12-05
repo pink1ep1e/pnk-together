@@ -43,10 +43,10 @@ h1, h2, h3, p { margin: 0; }
 .profile-awards, .profile-list { list-style: none; margin: 0; padding: 0; }
 .profile-awards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr)); gap: 8px; }
 .profile-awards li, .profile-list li { display: flex; align-items: center; gap: 12px; background: var(--field); border-radius: 15px; }
-.profile-awards li { min-height: 73px; padding: 8px; }
-.profile-awards img { flex: 0 0 56px; width: 56px; height: 56px; }
-.profile-awards [data-earned="false"] img { filter: grayscale(1); opacity: .46; }
+.profile-awards li { min-height: 69px; padding: 10px 12px; }
+.achievement-mark { display: grid; place-items: center; flex: 0 0 38px; height: 38px; border-radius: 12px; background: #222630; color: #a4a8b5; }
 .profile-awards [data-earned="true"] { background: #142441; }
+.profile-awards [data-earned="true"] .achievement-mark { background: var(--blue); color: var(--text); }
 .profile-awards small, .profile-list small { display: block; color: var(--muted); font-size: 13px; }
 .profile-columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); align-items: start; gap: 16px; }
 .profile-side, .profile-list { display: grid; gap: 8px; }

@@ -240,7 +240,7 @@ export function bindRooms(io) {
       if (!source || (partnerSource(source.url) && !partnerEmbedUrl(source.url))) return { error: "Ссылка на это видео не поддерживается." };
       const room = await db.room.update({
         where: { id: roomId },
-        data: { source, ...mediaInfo(source, input?.title, input?.kind, input?.key), playing: false, position: 0, changedAt: new Date(), version: { increment: 1 } },
+        data: { source, ...await mediaInfo(source, input?.title, input?.kind, input?.key), playing: false, position: 0, changedAt: new Date(), version: { increment: 1 } },
       });
       const next = playback(room);
       channel.emit("room:playback", next);
@@ -265,7 +265,8 @@ export function bindRooms(io) {
         const observed = catalog ? kodikSelection(current.source.url, catalog)?.url : null;
         position = sameKodikEpisode(observed ?? current.source.url, source.url) ? input.position : 0;
       }
-      const data = { source, playing: input.playing, position, changedAt: new Date(), version: { increment: 1 } };
+      const meta = source.provider === "kodik" ? {} : await mediaInfo(source);
+      const data = { source, ...meta, playing: input.playing, position, changedAt: new Date(), version: { increment: 1 } };
       const result = await db.room.updateMany({ where: { id: roomId, source: { equals: current.source } }, data });
       const latest = playback(await db.room.findUniqueOrThrow({ where: { id: roomId } }));
       if (result.count) channel.emit("room:playback", latest);
