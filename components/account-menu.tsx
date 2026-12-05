@@ -11,7 +11,6 @@ export function AccountMenu({ user, identityOrigin }: { user: AccountPerson; ide
   const [open, setOpen] = useState(false);
   const [accounts, setAccounts] = useState<LinkedAccount[]>([]);
   const [linked, setLinked] = useState(false);
-  const [needsSync, setNeedsSync] = useState(false);
   const [accountRevision, setAccountRevision] = useState(0);
   const [notice, setNotice] = useState("");
   const container = useRef<HTMLDivElement>(null);
@@ -64,11 +63,10 @@ export function AccountMenu({ user, identityOrigin }: { user: AccountPerson; ide
     const controller = new AbortController();
     void fetch("/api/auth/accounts", { signal: controller.signal }).then(async (res) => {
       if (!res.ok) return;
-      const data = await res.json() as { accounts: LinkedAccount[]; linked?: boolean; needsSync?: boolean };
+      const data = await res.json() as { accounts: LinkedAccount[]; linked?: boolean };
       if (controller.signal.aborted) return;
       setAccounts(data.accounts);
       setLinked(Boolean(data.linked));
-      setNeedsSync(Boolean(data.needsSync));
     }).catch(() => {});
     return () => controller.abort();
   }, [open, user.id, accountRevision]);
@@ -127,12 +125,6 @@ export function AccountMenu({ user, identityOrigin }: { user: AccountPerson; ide
             </button>
           </form>)}
         </div>}
-        {linked && needsSync && <form action="/api/auth/accounts" method="get" onSubmit={openAccountWindow}>
-          <input type="hidden" name="next" value={pathname} />
-          <input type="hidden" name="popup" value="1" />
-          <input type="hidden" name="sync" value="1" />
-          <button type="submit" className="account-action"><i><Icon name="RefreshCwIcon" /></i> Обновить список аккаунтов</button>
-        </form>}
         {linked && !user.isGuest ? <form action="/api/auth/accounts" method="post">
           <input type="hidden" name="next" value={pathname} />
           <input type="hidden" name="action" value="add" />
