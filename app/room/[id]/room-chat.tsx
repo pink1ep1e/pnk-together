@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import "@/app/chat-emoji-font.css";
 import { Avatar } from "@/components/avatar";
 import { Icon } from "@/components/icon";
 import type { ChatMessage, MessageCommand, MessagePreview } from "@/lib/room";
@@ -9,6 +10,7 @@ const chatTime = new Intl.DateTimeFormat("ru", { hour: "2-digit", minute: "2-dig
 const emojis = ["😀", "😂", "🥹", "😍", "😎", "🤔", "😮", "😢", "😭", "😅", "🤯", "🙈", "👍", "👏", "🙌", "❤️", "🔥", "🍿"];
 const emojiSet = new Set(emojis);
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const emojiCharacter = /\p{Emoji_Presentation}|\uFE0F|\u20E3/u;
 const maxLength = 1000;
 
 function Emoji({ value }: { value: string }) {
@@ -23,8 +25,9 @@ function ChatText({ text, nativeEmoji }: { text: string; nativeEmoji: boolean })
   let start = 0;
   for (const { segment, index } of graphemes.segment(text)) {
     const emoji = segment === "❤" ? "❤️" : segment;
-    if (!emojiSet.has(emoji)) continue;
-    parts.push(text.slice(start, index), <Emoji key={index} value={emoji} />);
+    if (!emojiSet.has(emoji) && !emojiCharacter.test(segment)) continue;
+    parts.push(text.slice(start, index), emojiSet.has(emoji) ? <Emoji key={index} value={emoji} /> :
+      <span className="chat-emoji-font" key={index}>{segment}</span>);
     start = index + segment.length;
   }
   parts.push(text.slice(start));
@@ -111,7 +114,8 @@ export function RoomChat({ active, messages, userId, identityOrigin, online, onS
             {endsGroup && <Avatar person={item.author} identityOrigin={identityOrigin} />}
           </div>
           <div className="chat-bubble">
-            {startsGroup && <span className="chat-name">{item.author.name}</span>}
+            {startsGroup && (item.author.id.startsWith("guest_") ? <span className="chat-name">{item.author.name}</span> :
+              <a className="chat-name" href={`/profile/${encodeURIComponent(item.author.id)}`}>{item.author.name}</a>)}
             {item.replyTo && <Quote message={item.replyTo} nativeEmoji={nativeEmoji} />}
             <p><ChatText text={item.text} nativeEmoji={nativeEmoji} /></p>
             <time dateTime={item.createdAt}>{chatTime.format(new Date(item.createdAt))}</time>
@@ -131,7 +135,7 @@ export function RoomChat({ active, messages, userId, identityOrigin, online, onS
           input.current?.focus();
         }}><Icon name="XIcon" size={16} /></button>
       </div>}
-      <textarea ref={input} rows={1} aria-label="Сообщение" placeholder="Написать сообщение…" maxLength={maxLength}
+      <textarea className={nativeEmoji ? undefined : "chat-draft-emoji"} ref={input} rows={1} aria-label="Сообщение" placeholder="Написать сообщение…" maxLength={maxLength}
         value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
           if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
           event.preventDefault();

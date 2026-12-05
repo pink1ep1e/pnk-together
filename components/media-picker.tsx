@@ -7,7 +7,7 @@ import { Icon } from "./icon";
 type Props = {
   id: string;
   disabled?: boolean;
-  onSelect: (url: string, title?: string) => boolean | Promise<boolean>;
+  onSelect: (url: string, title?: string, film?: FilmResult) => boolean | Promise<boolean>;
   onEdit?: (value: string) => void;
 };
 
@@ -75,13 +75,13 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
     setError("");
   }
 
-  async function pick(url: string, label: string, title?: string) {
+  async function pick(url: string, label: string, title?: string, details?: FilmResult) {
     cancelSearch();
     setSaving(true);
     setBusy(false);
     setError("");
     try {
-      if (await onSelect(url, title)) {
+      if (await onSelect(url, title, details)) {
         selected.current = url;
         setValue(label);
         setSearch(null);
@@ -240,7 +240,7 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
             const supportedSearch = site === "rutube" || site === "vk";
             return <li key={site}>
               <button type="button" data-media-result aria-pressed={catalog === site} disabled={disabled || saving || !available} onClick={() => {
-                if (embed) void pick(embed, film.title, film.title);
+                if (embed) void pick(embed, film.title, film.title, film);
                 else setCatalog(site);
               }}>
                 <span>{mediaCatalogs[site]}</span>
@@ -262,7 +262,10 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
       </div>}
       {search && <ul aria-label="Найденные видео">
         {search.results.filter((result) => catalog === "all" || result.catalog === catalog).map(({ source, catalog: site, title, duration }) => <li key={`${site}:${source.url}`}>
-          <button type="button" className="media-video" data-media-result onClick={() => void pick(source.url, title, title)} disabled={disabled || saving}>
+          <button type="button" className="media-video" data-media-result onClick={() => {
+            const details = film && title.toLocaleLowerCase("ru").includes(film.title.toLocaleLowerCase("ru")) ? film : undefined;
+            void pick(source.url, title, title, details);
+          }} disabled={disabled || saving}>
             <span className="media-video-icon"><Icon name="Play" size={16} /></span>
             <span><strong>{title}</strong><small>{mediaCatalogs[site]}{typeof duration === "number" && duration >= 60 ? ` · ${Math.floor(duration / 60)} мин` : ""}</small></span>
             <Icon name="ArrowRightIcon" size={15} />

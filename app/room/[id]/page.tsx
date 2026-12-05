@@ -23,5 +23,10 @@ export default async function RoomPage({ params }: { params: Promise<{ id: strin
   }
   const user = await currentUser();
   if (!user) redirect(`/api/auth/guest?next=${encodeURIComponent(`/room/${id}`)}`);
+  const ban = await db.roomBan.findUnique({ where: { roomId_userId: { roomId: id, userId: user.id } } });
+  if (ban) return <main className="center-layout"><div className="center-card">
+    <h1>Доступ закрыт</h1><p>Ведущий исключил вас из комнаты.</p>
+    <a className="button primary" href="/">Вернуться на главную</a>
+  </div></main>;
   return <RoomClient room={{ ...record, source: record.source as Source }} user={user} identityOrigin={idOrigin} />;
 }

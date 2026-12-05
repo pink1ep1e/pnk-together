@@ -8,6 +8,7 @@ import { db } from "@/lib/db.mjs";
 import { parseSource } from "@/lib/media";
 import { partnerSource } from "@/lib/media-source.mjs";
 import { partnerEmbedUrl } from "@/lib/partner-embeds.mjs";
+import { mediaInfo } from "@/lib/social.mjs";
 
 export async function createRoom(_: string, form: FormData) {
   const user = await currentUser();
@@ -18,6 +19,7 @@ export async function createRoom(_: string, form: FormData) {
   }
   const title = Array.from(String(form.get("title") ?? "").trim()).slice(0, 80).join("");
   const id = randomBytes(18).toString("base64url");
-  await db.room.create({ data: { id, title: title || "Комната просмотра", source, ownerId: user.id } });
+  await db.room.create({ data: { id, title: title || "Комната просмотра", source, ownerId: user.id,
+    ...mediaInfo(source, form.get("title"), form.get("kind"), form.get("key")) } });
   redirect(`/room/${id}`);
 }

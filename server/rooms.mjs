@@ -4,6 +4,8 @@ import { getKodikCatalog, resolveKodikEmbed } from "../lib/kodik-embed.mjs";
 import { partnerEmbedUrl } from "../lib/partner-embeds.mjs";
 import { roomExpiresAt } from "../lib/room-lifetime.mjs";
 import { getSession, sessionCookie } from "../lib/session.mjs";
+import { friendPair, mediaInfo, validProfileId } from "../lib/social.mjs";
+import { saveWatchSample } from "./watch-stats.mjs";
 
 function playback(room) {
   return {
@@ -64,6 +66,7 @@ export function bindRooms(io) {
       if (expiresAt <= Date.now()) return next(new Error("room-expired"));
       if (room.playing) await pauseEmptyRoom(roomId);
       const { id, name, isGuest } = session.user;
+      if (await db.roomBan.findUnique({ where: { roomId_userId: { roomId, userId: id } }, select: { userId: true } })) return next(new Error("room-banned"));
       Object.assign(socket.data, { token, roomId, user: { id, name }, isGuest, expiresAt, owner: !isGuest && room.ownerId === id });
       next();
     } catch (error) {
@@ -80,6 +83,8 @@ export function bindRooms(io) {
     socket.join(personalRoom);
     let lastMessage = 0;
     let lastPosition = 0;
+    let watchStart = null;
+    let watchWork = Promise.resolve();
 
     function expire() {
       socket.emit("room:expired");
@@ -135,6 +140,35 @@ export function bindRooms(io) {
     });
 
     handle("room:clock", () => ({ now: Date.now() }));
+    handle("room:kick", async ({ userId } = {}) => {
+      if (!owner || !validProfileId(userId) || userId === user.id) return { error: "Исключать участников может ведущий." };
+      const membership = async () => (await io.in(`user:${userId}`).fetchSockets())
+        .filter((client) => client.data.roomId === roomId);
+      const members = await membership();
+      if (!members.length) return { error: "Участник уже вышел из комнаты." };
+      await db.$transaction([
+        db.roomBan.upsert({ where: { roomId_userId: { roomId, userId } }, create: { roomId, userId }, update: {} }),
+        db.roomInvite.deleteMany({ where: { roomId, userId } }),
+      ]);
+      for (const client of await membership()) {
+        client.emit("room:kicked");
+        client.disconnect(true);
+      }
+      return {};
+    });
+
+    handle("room:invite", async ({ userId } = {}) => {
+      if (isGuest || !validProfileId(userId) || userId === user.id) return { error: "Пригласить можно друга." };
+      const [friendship, ban] = await Promise.all([
+        db.friendship.findUnique({ where: { firstId_secondId: friendPair(user.id, userId) } }),
+        db.roomBan.findUnique({ where: { roomId_userId: { roomId, userId } } }),
+      ]);
+      if (!friendship?.acceptedAt || ban) return { error: "Приглашение для этого участника недоступно." };
+      const room = await db.room.findUniqueOrThrow({ where: { id: roomId }, select: { title: true } });
+      await db.roomInvite.upsert({ where: { roomId_userId: { roomId, userId } }, create: { roomId, userId }, update: { createdAt: new Date() } });
+      io.to(`user:${userId}`).emit("room:invitation", { roomId, title: room.title, from: user.name });
+      return {};
+    });
     handle("room:guest-name", async (input) => {
       if (!isGuest) return { error: "Имя аккаунта меняется в PNK ID." };
       const name = typeof input?.name === "string" ? input.name.trim().replace(/\s+/gu, " ") : "";
@@ -163,6 +197,15 @@ export function bindRooms(io) {
       channel.volatile.emit("room:position", user.id, watching);
       const watchingContent = input.playing === true && !input.advertising && Number.isInteger(input.version);
       socket.data.watchingContentAt = watchingContent ? now : 0;
+      if (!isGuest && watchingContent) {
+        if (!watchStart || watchStart.sourceUrl !== input.sourceUrl || watchStart.version !== input.version) {
+          watchStart = { at: now, position: input.position, sourceUrl: input.sourceUrl, version: input.version };
+        } else if (now - watchStart.at >= 3800) {
+          const previous = watchStart;
+          watchStart = { ...previous, at: now, position: input.position };
+          watchWork = watchWork.then(() => saveWatchSample(user.id, roomId, input, previous, now)).catch(console.error);
+        }
+      } else watchStart = null;
       const last = checkpoints.get(roomId);
       if (!watchingContent || now - (last?.at ?? 0) < 2500) return;
       if (!owner && [...(io.sockets.adapter.rooms.get(roomId) ?? [])].some((id) => {
@@ -192,11 +235,12 @@ export function bindRooms(io) {
     });
 
     handle("room:source", async (input) => {
-      const source = typeof input === "string" ? parseSource(input.trim()) : null;
+      const value = typeof input === "string" ? input : input?.url;
+      const source = typeof value === "string" ? parseSource(value.trim()) : null;
       if (!source || (partnerSource(source.url) && !partnerEmbedUrl(source.url))) return { error: "Ссылка на это видео не поддерживается." };
       const room = await db.room.update({
         where: { id: roomId },
-        data: { source, playing: false, position: 0, changedAt: new Date(), version: { increment: 1 } },
+        data: { source, ...mediaInfo(source, input?.title, input?.kind, input?.key), playing: false, position: 0, changedAt: new Date(), version: { increment: 1 } },
       });
       const next = playback(room);
       channel.emit("room:playback", next);

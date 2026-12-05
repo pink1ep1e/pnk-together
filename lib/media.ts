@@ -11,6 +11,7 @@ export type CatalogId = Exclude<keyof typeof mediaCatalogs, "file">;
 export type MediaResult = { source: Source; catalog: CatalogId; title: string; duration?: number; thumbnail?: string };
 export type FilmResult = {
   id: string;
+  imdb?: string;
   title: string;
   year?: number;
   kind: "movie" | "series";

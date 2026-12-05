@@ -137,6 +137,7 @@ export function AccountMenu({ user, identityOrigin }: { user: AccountPerson; ide
         </form> : !user.isGuest && <form action="/api/auth/logout" method="post"><button type="submit" className="account-action"><i><Icon name="LogOutIcon" /></i> Выйти из Together</button></form>}
       </div>
       {notice && <p className="account-notice" role="status">{notice}</p>}
+      {!user.isGuest && <a className="account-action account-manage" href={`/profile/${encodeURIComponent(user.id)}`}><Icon name="UsersIcon" /> Мой профиль</a>}
       {!user.isGuest && <a className="account-action account-manage" href={new URL("/cabinet", identityOrigin).href}><Icon name="SettingsIcon" /> Управление аккаунтом</a>}
       <div className="account-links">
         <a href={new URL("/legal/privacy", identityOrigin).href}>Конфиденциальность</a>

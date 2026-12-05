@@ -54,7 +54,8 @@ function film(id: string, entity: Entity): ListedTitle | null {
 }
 
 async function enrich(item: ListedTitle, signal: AbortSignal): Promise<FilmResult> {
-  const { imdb, ...title } = item;
+  const { imdb } = item;
+  const title = { ...item };
   if (title.kind === "series" && imdb) {
     const show = await json<{ image?: { medium?: string }; premiered?: string; rating?: { average?: number } }>(
       "https://api.tvmaze.com/lookup/shows", { imdb }, signal,

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
-import type { ChatMessage, EpisodeCommand, GuestNameCommand, MessageCommand, Person, PlaybackCommand, RoomPerson, RoomPlayback, Snapshot, WatchPosition, WatchReport } from "@/lib/room";
+import type { ChatMessage, EpisodeCommand, GuestNameCommand, MessageCommand, Person, PlaybackCommand, RoomInvite, RoomPerson, RoomPlayback, Snapshot, WatchPosition, WatchReport } from "@/lib/room";
 
 function mergeMessages(existing: ChatMessage[], incoming: ChatMessage[]) {
   return [...new Map([...existing, ...incoming].map((item) => [item.id, item])).values()]
@@ -17,7 +17,9 @@ export function useRoom(roomId: string, userId: string) {
   const latest = useRef<RoomPlayback | null>(null);
   const [people, setPeople] = useState<RoomPerson[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [status, setStatus] = useState<"connecting" | "online" | "offline" | "expired" | "room-expired">("connecting");
+  const [status, setStatus] = useState<"connecting" | "online" | "offline" | "expired" | "room-expired" | "room-banned">("connecting");
+  const [latency, setLatency] = useState<number | null>(null);
+  const [invitation, setInvitation] = useState<RoomInvite | null>(null);
   const [error, setError] = useState("");
   const notifyMessage = useRef<() => void>(() => {});
 
@@ -56,7 +58,9 @@ export function useRoom(roomId: string, userId: string) {
   }, []);
 
   const apply = useCallback((update: RoomPlayback) => {
-    if (latest.current && update.version <= latest.current.version) return;
+    const previous = latest.current;
+    if (previous && (update.version < previous.version ||
+      (update.version === previous.version && update.changedAt <= previous.changedAt))) return;
     const state = update.seekedBy ? { ...update, localSeek: update.seekedBy === conn.current?.id } : update;
     latest.current = state;
     setPlayback(state);
@@ -67,14 +71,20 @@ export function useRoom(roomId: string, userId: string) {
     conn.current = socket;
     let closed = false;
     let connection = 0;
+    let retry: number | undefined;
     async function ping() {
       const started = Date.now();
       try {
         const result = await socket.timeout(4000).emitWithAck("room:clock", null) as { now?: number };
-        if (!closed && typeof result.now === "number") clock.current = result.now - (started + Date.now()) / 2;
-      } catch { /* Keep the last clock offset until the next sample. */ }
+        if (!closed && typeof result.now === "number") {
+          const end = Date.now();
+          clock.current = result.now - (started + end) / 2;
+          setLatency(end - started);
+        }
+      } catch { if (!closed) setLatency(null); }
     }
-    socket.on("connect", async () => {
+    let terminal = false;
+    async function refresh() {
       const attempt = ++connection;
       try {
         const [snapshot] = await Promise.all([
@@ -92,18 +102,26 @@ export function useRoom(roomId: string, userId: string) {
       } catch {
         if (closed || attempt !== connection) return;
         setStatus("offline");
-        setError("Не удалось загрузить комнату. Обновите страницу.");
+        if (!terminal && socket.connected) {
+          window.clearTimeout(retry);
+          retry = window.setTimeout(() => { if (socket.connected && !document.hidden) void refresh(); }, 3000);
+        }
       }
-    });
+    }
+    socket.on("connect", refresh);
     socket.on("disconnect", () => {
       connection++;
-      setStatus((value) => value === "expired" || value === "room-expired" ? value : "offline");
+      setLatency(null);
+      if (!terminal) setStatus("offline");
     });
     socket.on("connect_error", (reason) => {
-      setStatus(reason.message === "auth" ? "expired" : reason.message === "room-expired" ? "room-expired" : "offline");
+      terminal = ["auth", "room-expired", "room-banned"].includes(reason.message);
+      setStatus(reason.message === "auth" ? "expired" : reason.message === "room-expired" ? "room-expired" : reason.message === "room-banned" ? "room-banned" : "offline");
     });
-    socket.on("session:expired", () => setStatus("expired"));
-    socket.on("room:expired", () => setStatus("room-expired"));
+    socket.on("session:expired", () => { terminal = true; setStatus("expired"); });
+    socket.on("room:expired", () => { terminal = true; setStatus("room-expired"); });
+    socket.on("room:kicked", () => { terminal = true; setStatus("room-banned"); });
+    socket.on("room:invitation", setInvitation);
     socket.on("room:playback", apply);
     socket.on("room:people", setPeople);
     socket.on("room:profile", (profile: Person) => {
@@ -123,22 +141,49 @@ export function useRoom(roomId: string, userId: string) {
       if (item.author.id !== userId) notifyMessage.current();
     });
     const leave = () => socket.disconnect();
-    const restore = (event: PageTransitionEvent) => { if (event.persisted) socket.connect(); };
+    const restore = (event: PageTransitionEvent) => { if (event.persisted) wake(); };
+    const markOffline = () => {
+      if (terminal) return;
+      connection++;
+      setLatency(null);
+      setStatus("offline");
+    };
+    let hiddenAt = document.hidden ? Date.now() : 0;
+    function wake() {
+      if (terminal || !navigator.onLine) return;
+      setStatus("connecting");
+      setLatency(null);
+      if (socket.connected) void refresh();
+      else socket.connect();
+    }
+    function visibility() {
+      if (document.hidden) hiddenAt = Date.now();
+      else if (hiddenAt && Date.now() - hiddenAt >= 5000) wake();
+      else if (socket.connected) void ping();
+    }
     window.addEventListener("pagehide", leave);
     window.addEventListener("pageshow", restore);
-    const timer = window.setInterval(() => { if (socket.connected) void ping(); }, 25000);
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("online", wake);
+    window.addEventListener("offline", markOffline);
+    const timer = window.setInterval(() => { if (socket.connected && !document.hidden) void ping(); }, 8000);
     return () => {
       closed = true;
       clearInterval(timer);
+      window.clearTimeout(retry);
       window.removeEventListener("pagehide", leave);
       window.removeEventListener("pageshow", restore);
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("online", wake);
+      window.removeEventListener("offline", markOffline);
       socket.removeAllListeners();
       socket.disconnect();
       conn.current = null;
     };
   }, [roomId, userId, apply]);
 
-  const send = useCallback(async (event: string, input: PlaybackCommand | EpisodeCommand | MessageCommand | GuestNameCommand | string) => {
+  const send = useCallback(async (event: string, input: PlaybackCommand | EpisodeCommand | MessageCommand | GuestNameCommand | string
+    | { userId: string } | { url: string; title?: string; kind?: string; key?: string }) => {
     const socket = conn.current;
     if (!socket?.connected) {
       setError("Нет подключения к комнате. Попробуйте ещё раз.");
@@ -164,5 +209,5 @@ export function useRoom(roomId: string, userId: string) {
     conn.current?.volatile.emit("room:position", sample);
   }, []);
 
-  return { playback, latest, people, messages, status, error, send, sharePosition, clock, epoch };
+  return { playback, latest, people, messages, status, latency, invitation, error, send, sharePosition, clock, epoch };
 }

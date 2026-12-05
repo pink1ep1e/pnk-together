@@ -9,7 +9,7 @@ import { RoomAttendees } from "@/components/room-attendees";
 import { loginHref } from "@/lib/config";
 import { attachPlayer, type KodikCatalog, type Player } from "@/lib/player";
 import { kodikSelection, sameKodikTitle } from "@/lib/media-source.mjs";
-import { kodikDriftRate, kodikSeekTarget, matchesSeek, nativeControlKind, nativePlaybackCommand, roomTime, type AccountPerson, type Playback, type PlaybackCommand, type RoomInfo, type RoomPerson } from "@/lib/room";
+import { kodikDriftRate, kodikSeekTarget, matchesSeek, nativeControlKind, nativePlaybackCommand, roomTime, type AccountPerson, type Person, type Playback, type PlaybackCommand, type RoomInfo, type RoomPerson } from "@/lib/room";
 import { useRoom } from "./use-room";
 import { RoomChat } from "./room-chat";
 import { SeriesMenu } from "./series-menu";
@@ -22,7 +22,7 @@ function formatTime(seconds: number) {
 }
 
 export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; user: AccountPerson; identityOrigin: string }) {
-  const { playback, latest, messages, people, status, error, send, sharePosition, clock, epoch } = useRoom(room.id, user.id);
+  const { playback, latest, messages, people, status, latency, invitation, error, send, sharePosition, clock, epoch } = useRoom(room.id, user.id);
   const owner = !user.isGuest && room.ownerId === user.id;
   const profile = { ...user, name: people.find(({ id }) => id === user.id)?.name ?? user.name };
   const { provider, url } = playback?.source ?? room.source;
@@ -62,6 +62,19 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const [seeking, setSeeking] = useState<number | null>(null);
   const seekValue = useRef<number | null>(null);
   const [tab, setTab] = useState<"chat" | "settings">("chat");
+  const [friends, setFriends] = useState<Person[]>([]);
+  const [invited, setInvited] = useState<string[]>([]);
+  useEffect(() => {
+    if (tab !== "settings" || user.isGuest) return;
+    const request = new AbortController();
+    void fetch("/api/social/friends", { signal: request.signal }).then(async (response) => {
+      if (response.ok && !request.signal.aborted) {
+        const data = await response.json() as { friends: Person[] };
+        if (!request.signal.aborted) setFriends(data.friends);
+      }
+    }).catch(() => {});
+    return () => request.abort();
+  }, [tab, user.id, user.isGuest]);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
@@ -373,7 +386,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
       const isAd = mode.current === "advertising" || mode.current === "ad-pending";
       if (Number.isFinite(time) && now - lastSharedAt.current >= 1000) {
         lastSharedAt.current = now;
-        sharePosition({ sourceUrl: localSource.url, position: time, advertising: isAd,
+        sharePosition({ sourceUrl: localSource.url, position: time, duration: total, advertising: isAd,
           playing: mode.current === "playing" && !catchUpPending.current && !pendingSeek.current
             && nativeInFlight.current?.kind !== "seek" && now >= nativeSyncUntil.current, version: state.version });
       }
@@ -560,9 +573,21 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     <h1>Комната закрыта</h1><p>Комнаты доступны 7 дней с момента создания.</p>
     <a className="button primary" href="/">Вернуться на главную</a>
   </div></main>;
+  if (status === "room-banned") return <main className="center-layout"><div className="center-card">
+    <h1>Доступ закрыт</h1><p>Ведущий исключил вас из комнаты.</p>
+    <a className="button primary" href="/">Вернуться на главную</a>
+  </div></main>;
 
   return <div className="room-shell">
-    <Header user={profile} identityOrigin={identityOrigin} room roomTools={<MediaPicker id="room-media" disabled={!online} onSelect={(value) => send("room:source", value)} />} />
+    <Header user={profile} identityOrigin={identityOrigin} room roomTools={<div className="room-header-tools">
+      <MediaPicker id="room-media" disabled={!online}
+        onSelect={(value, title, film) => send("room:source", { url: value, title, kind: film?.kind, key: film?.imdb ?? film?.id })} />
+      <span className="room-network" data-state={online && latency !== null ? latency > 350 ? "slow" : "good" : status}
+        aria-label={online && latency !== null ? `Задержка до сервера ${latency} мс` : "Состояние соединения"}>
+        <i aria-hidden="true" />
+        {online ? latency === null ? "Проверка сети" : `${latency} мс` : status === "connecting" ? "Подключаемся…" : "Нет соединения"}
+      </span>
+    </div>} />
     <main className="room-layout" id="main">
     <h1 className="visually-hidden">Комната просмотра</h1>
     <div className="room-grid">
@@ -636,6 +661,8 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
         </div>}
       </div>
       <aside className="room-sidebar" aria-label="Чат и настройки комнаты">
+        {invitation && invitation.roomId !== room.id && <a className="room-notice" href={`/room/${invitation.roomId}`}>
+          {invitation.from} приглашает в «{invitation.title}»</a>}
         <RoomAttendees people={people} identityOrigin={identityOrigin} viewingStatus={viewingStatus}
           copied={copied} onInvite={copyInvite} onOpenSettings={() => setTab("settings")} />
         {showInvite && <div className="invite-fallback">
@@ -656,12 +683,30 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
           <section aria-label="Настройки комнаты" className="room-settings-card">
             <button type="button" className="room-settings-action" onClick={copyInvite}><Icon name={copied ? "CheckIcon" : "CopyIcon"} /> {copied ? "Ссылка скопирована" : "Скопировать приглашение"}</button>
           </section>
+          {!user.isGuest && <section aria-label="Приглашения друзьям" className="room-settings-card">
+            <h2>Пригласить друзей</h2>
+            {friends.length ? friends.map((person) => <div className="participant" key={person.id}>
+              <Avatar person={person} identityOrigin={identityOrigin} />
+              <a className="participant-name" href={`/profile/${encodeURIComponent(person.id)}`}><strong>{person.name}</strong></a>
+              <button type="button" className="button secondary" disabled={!online || invited.includes(person.id)}
+                onClick={async () => { if (await send("room:invite", { userId: person.id })) setInvited((items) => [...items, person.id]); }}>
+                {invited.includes(person.id) ? "Отправлено" : "Пригласить"}
+              </button>
+            </div>) : <a className="room-settings-action" href={`/profile/${encodeURIComponent(user.id)}`}>Найти друзей</a>}
+          </section>}
           <section aria-label="Участники комнаты" className="room-settings-card">
             <h2>Участники <span>{people.length}</span></h2>
             {people.map((person) => <div className="participant" key={person.id}>
               <Avatar person={person} identityOrigin={identityOrigin} />
-              <div className="participant-name"><strong>{person.name}</strong>{person.id === room.ownerId && <span className="role-label">Ведущий</span>}</div>
+              <div className="participant-name">{person.id.startsWith("guest_") || user.isGuest ? <strong>{person.name}</strong>
+                : <a href={`/profile/${encodeURIComponent(person.id)}`}><strong>{person.name}</strong></a>}
+                {person.id === room.ownerId && <span className="role-label">Ведущий</span>}</div>
               <span className="participant-time">{viewingStatus(person).time}</span>
+              {owner && person.id !== user.id && <button className="icon-button" type="button"
+                aria-label={`Исключить ${person.name}`} title="Исключить из комнаты" disabled={!online}
+                onClick={() => { if (window.confirm(`Исключить ${person.name} из комнаты?`)) void send("room:kick", { userId: person.id }); }}>
+                <Icon name="XIcon" size={15} />
+              </button>}
             </div>)}
           </section>
         </div>}
