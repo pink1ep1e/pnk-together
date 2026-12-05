@@ -198,7 +198,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
           const restoringPause = kodikFrame && pause?.version === state.version && Date.now() < pause.until;
           if (kodikFrame && pause?.version === state.version && value === "paused") pause.acknowledged = true;
           const expected = restoringPause || (Date.now() < (nativeReplies.current[value] ?? 0)
-            && (value !== "seeked" || matchesSeek(position, expectedSeek.current)));
+            && (value !== "seeked" || rutubeFrame || matchesSeek(position, expectedSeek.current)));
           if (value !== "seeked" || expected) delete nativeReplies.current[value];
           const kind = nativeControlKind(state, value, contentMode.current, expected, contentStarted.current);
           if (kind === "seek" && Number.isFinite(position)) {
@@ -216,11 +216,15 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
           if (restoringPause && value !== "seeked") {
             queueMicrotask(() => { if (active) syncNow.current(); });
           }
+          if (rutubeFrame && expected && value === "paused" && state.playing) {
+            catchUpPending.current = true;
+            queueMicrotask(() => { if (active) syncNow.current(); });
+          }
         }
         if (value === "playing") delete nativeReplies.current.paused;
         if (mode.current === "playing" || mode.current === "paused") contentMode.current = mode.current;
         if (value !== "seeked") setAdvertising(value === "advertising" || value === "ad-pending");
-        if (rutubeFrame && state && !state.playing && !contentStarted.current && !prerollStarted.current
+        if (rutubeFrame && owner && state && !state.playing && !contentStarted.current && !prerollStarted.current
           && (value === "advertising" || value === "ad-pending")) {
           // RUTUBE can enter preroll before reporting the user's Play.
           prerollStarted.current = true;
@@ -243,7 +247,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
       error() { if (active) { clearTimeout(timer); setMediaError(true); } },
     });
     return () => { active = false; clearTimeout(timer); player.current = null; cleanup(); };
-  }, [frameSource, latest, retry, send]);
+  }, [frameSource, latest, owner, retry, send]);
 
   const playLocal = useCallback((adapter: Player) => {
     const handleError = (reason: unknown) => {
@@ -296,7 +300,8 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     catchUpPending.current = false;
     const gap = Math.abs(adapter.time() - target);
     const startingEmbed = embedded && state.playing && !contentStarted.current;
-    const tolerance = recovering ? 0.04 : nativeOwner ? (state.playing ? 1.25 : 0.35)
+    const tolerance = recovering && state.source.provider === "rutube" ? 1.25
+      : recovering ? 0.04 : nativeOwner ? (state.playing ? 1.25 : 0.35)
       : force ? 0.04 : state.playing ? 1.25 : 0.6;
     function expect(event: "playing" | "paused" | "seeked") {
       if (!embedded) return;
@@ -338,6 +343,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     } else if (!startingEmbed && gap > tolerance) {
       expectedSeek.current = target;
       expect("seeked");
+      if (state.playing && state.source.provider === "rutube") expect("paused");
       adapter.seek(target);
     }
     if (!state.playing) {
@@ -416,7 +422,8 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
         ? { kind: intent.kind, position: intent.resumeAt ?? time, version: state.version }
         : seek?.sourceUrl === state.source.url
           ? { kind: "seek" as const, position: seek.position, version: state.version }
-          : nativeOwner && state.source.provider !== "kodik" && now >= nativeSyncUntil.current && contentStarted.current
+        : nativeOwner && state.source.provider !== "kodik" && now >= nativeSyncUntil.current && contentStarted.current
+          && (state.source.provider !== "rutube" || mode.current === "ended")
           ? nativePlaybackCommand(state, mode.current, time, total, now + clock.current) : undefined;
       if (!sourceChanged && !command) return;
       let request;

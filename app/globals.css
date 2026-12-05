@@ -41,7 +41,7 @@ h1, h2, h3, p { margin: 0; }
 .profile-stats span, .profile-empty, .profile-card h2 span { color: var(--muted); font-size: 14px; }
 .profile-card h2 { font-size: 19px; margin-bottom: 12px; }
 .profile-awards, .profile-list { list-style: none; margin: 0; padding: 0; }
-.profile-awards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr)); gap: 8px; }
+.profile-awards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .profile-awards li, .profile-list li { display: flex; align-items: center; gap: 12px; background: var(--field); border-radius: 15px; }
 .profile-awards li { min-height: 69px; padding: 10px 12px; }
 .achievement-mark { display: grid; place-items: center; flex: 0 0 38px; height: 38px; border-radius: 12px; background: #222630; color: #a4a8b5; }
@@ -63,6 +63,12 @@ h1, h2, h3, p { margin: 0; }
 @media (max-width: 720px) {
   .profile-columns { grid-template-columns: minmax(0, 1fr); }
   .profile-actions { margin-left: 0; }
+}
+@media (max-width: 850px) {
+  .profile-awards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 520px) {
+  .profile-awards { grid-template-columns: 1fr; }
 }
 .header-inner { min-height: 76px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .brand { display: inline-flex; min-height: 44px; align-items: center; gap: 11px; font: 650 16px/1 var(--heading); letter-spacing: -.055em; white-space: nowrap; }

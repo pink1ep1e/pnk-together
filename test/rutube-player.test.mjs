@@ -34,7 +34,15 @@ function expectRUTUBEToWaitForContent(playThroughApi, resume = "state") {
     receive("player:adEnd", { aformat: "preroll1" });
     receive("player:changeState", { state: "advert" });
     receive("player:adStart", { aformat: "preroll2" });
+    receive("player:currentTime", { time: 2 });
+    receive("player:currentTime", { time: 3 });
+    receive("player:changeState", { state: "playing" });
+    receive("player:playComplete");
+    assert.equal(adapter.time(), 0);
+    receive("player:durationChange", { duration: 20 });
+    assert.equal(adapter.duration(), 0);
     receive("player:rollState", { state: "complete", type: "preroll2" });
+    receive("player:changeState", { state: "pause" });
     if (resume === "state") receive("player:adEnd", { aformat: "preroll2" });
     receive("player:changeState", { state: "buffering" });
 
@@ -55,6 +63,8 @@ function expectRUTUBEToWaitForContent(playThroughApi, resume = "state") {
       receive("player:changeState", { state: "playing" });
     }
     assert.deepEqual(states[2], ["ad-ended", { contentState: "playing" }]);
+    receive("player:playStart", { duration: "192.08" });
+    assert.equal(adapter.duration(), 192.08);
     receive("player:adEnd", { aformat: "preroll2" });
     assert.equal(states.length, 3);
     receive("player:changeState", { state: "pause" });
