@@ -44,6 +44,7 @@ test("Kodik series and voice-over choices stay attached to the same title", () =
   assert.equal(sameKodikEpisode(base, chosen.url), false);
   assert.equal(sameKodikEpisode(chosen.url, chosen.url.replace("609", "643")), true);
   assert.equal(sameKodikTitle(base, base.replace("42897", "12")), false);
+  assert.equal(kodikSelection(base, { season: 0, episode: 0 }).url, base + "&season=0&episode=0");
 });
 
 test("a Kodik translation resolves to its own embed without dropping the episode", async (t) => {
