@@ -9,7 +9,9 @@ export async function GET(req: NextRequest) {
   if (!session) return NextResponse.json({ accounts: [], needsSync: false });
   const enabled = accountLinkEnabled();
   const path = returnPath(req.nextUrl.searchParams.get("next"));
-  if (req.nextUrl.searchParams.get("sync") === "1" && enabled) return mailRedirect({ kind: "sync" }, path, session.hash);
+  if (req.nextUrl.searchParams.get("sync") === "1" && enabled) {
+    return mailRedirect({ kind: "sync" }, path, session.hash, req.nextUrl.searchParams.get("popup") === "1");
+  }
   const checkedAt = session.mailCheckedAt?.getTime() ?? 0;
   return NextResponse.json({
     accounts: enabled ? linkedAccounts(session.mailAccounts) : [],

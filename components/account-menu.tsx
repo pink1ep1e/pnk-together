@@ -11,6 +11,8 @@ export function AccountMenu({ user, identityOrigin }: { user: AccountPerson; ide
   const [open, setOpen] = useState(false);
   const [accounts, setAccounts] = useState<LinkedAccount[]>([]);
   const [linked, setLinked] = useState(false);
+  const [needsSync, setNeedsSync] = useState(false);
+  const [accountRevision, setAccountRevision] = useState(0);
   const [notice, setNotice] = useState("");
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -36,8 +38,10 @@ export function AccountMenu({ user, identityOrigin }: { user: AccountPerson; ide
     function finish(event: MessageEvent) {
       if (event.origin !== window.location.origin || event.source !== popup.current || event.data?.type !== "together-account") return;
       popup.current = null;
-      if (event.data.success === true) router.refresh();
-      else setNotice("Не удалось переключить аккаунт. Попробуйте ещё раз.");
+      if (event.data.success === true) {
+        setAccountRevision((value) => value + 1);
+        router.refresh();
+      } else setNotice("Не удалось связаться с PNK Mail. Попробуйте ещё раз.");
     }
     async function checkSession() {
       if (!popup.current) return;
@@ -60,13 +64,14 @@ export function AccountMenu({ user, identityOrigin }: { user: AccountPerson; ide
     const controller = new AbortController();
     void fetch("/api/auth/accounts", { signal: controller.signal }).then(async (res) => {
       if (!res.ok) return;
-      const data = await res.json() as { accounts: LinkedAccount[]; linked?: boolean };
+      const data = await res.json() as { accounts: LinkedAccount[]; linked?: boolean; needsSync?: boolean };
       if (controller.signal.aborted) return;
       setAccounts(data.accounts);
       setLinked(Boolean(data.linked));
+      setNeedsSync(Boolean(data.needsSync));
     }).catch(() => {});
     return () => controller.abort();
-  }, [open, user.id]);
+  }, [open, user.id, accountRevision]);
 
   useEffect(() => {
     if (!open) return;
@@ -86,7 +91,7 @@ export function AccountMenu({ user, identityOrigin }: { user: AccountPerson; ide
     };
   }, [open]);
 
-  function selectAccount(event: FormEvent<HTMLFormElement>) {
+  function openAccountWindow(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const target = `together-account-${crypto.randomUUID()}`;
     const opened = window.open("about:blank", target, "popup,width=560,height=680");
@@ -112,7 +117,7 @@ export function AccountMenu({ user, identityOrigin }: { user: AccountPerson; ide
       </div>
       <div className="account-actions">
         {!!otherAccounts.length && <div className="account-list">
-          {otherAccounts.map((account) => <form action="/api/auth/accounts" method="post" key={account.id} onSubmit={selectAccount}>
+          {otherAccounts.map((account) => <form action="/api/auth/accounts" method="post" key={account.id} onSubmit={openAccountWindow}>
             <input type="hidden" name="next" value={pathname} />
             <input type="hidden" name="accountId" value={account.id} />
             <input type="hidden" name="popup" value="1" />
@@ -122,6 +127,12 @@ export function AccountMenu({ user, identityOrigin }: { user: AccountPerson; ide
             </button>
           </form>)}
         </div>}
+        {linked && needsSync && <form action="/api/auth/accounts" method="get" onSubmit={openAccountWindow}>
+          <input type="hidden" name="next" value={pathname} />
+          <input type="hidden" name="popup" value="1" />
+          <input type="hidden" name="sync" value="1" />
+          <button type="submit" className="account-action"><i><Icon name="RefreshCwIcon" /></i> Обновить список аккаунтов</button>
+        </form>}
         {linked && !user.isGuest ? <form action="/api/auth/accounts" method="post">
           <input type="hidden" name="next" value={pathname} />
           <input type="hidden" name="action" value="add" />

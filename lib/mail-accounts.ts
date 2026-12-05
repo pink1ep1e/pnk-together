@@ -24,7 +24,7 @@ export function accountMenuUrl(next: string, notice?: string) {
 export function accountPopupResult(success: boolean) {
   const nonce = randomBytes(18).toString("base64");
   return new NextResponse(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>PNK Together</title>
-<p>${success ? "Аккаунт переключён. Можно закрыть это окно." : "Не удалось переключить аккаунт. Можно закрыть это окно."}</p>
+<p>${success ? "Готово. Можно закрыть это окно." : "Не удалось связаться с PNK Mail. Можно закрыть это окно."}</p>
 <script nonce="${nonce}">if(window.opener){window.opener.postMessage({type:"together-account",success:${success}},location.origin);window.close()}</script></html>`, {
     headers: {
       "Content-Type": "text/html; charset=utf-8",

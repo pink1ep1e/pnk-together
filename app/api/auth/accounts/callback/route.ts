@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
   if (hash !== session.hash) return NextResponse.redirect(new URL("/", appOrigin), 303);
   const loggedOut = kind === "logout" && result.kind === "logged-out";
   const synced = kind === "sync" && result.kind === "synced";
-  const res = state.popup ? accountPopupResult(false)
+  const res = state.popup ? accountPopupResult(synced)
     : NextResponse.redirect(loggedOut ? new URL("/", appOrigin) : accountMenuUrl(next, synced ? undefined : "unavailable"), 303);
   res.headers.set("Cache-Control", "no-store");
   res.headers.set("Referrer-Policy", "no-referrer");
