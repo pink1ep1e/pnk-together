@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { nativePlaybackCommand } from "../lib/room.ts";
+import { nativeControlKind, nativePlaybackCommand } from "../lib/room.ts";
 
 const paused = { playing: false, position: 0, changedAt: 1000, version: 3 };
 const playing = { ...paused, playing: true, position: 5, version: 4 };
@@ -24,4 +24,13 @@ test("ads, buffering and invalid telemetry cannot move the shared timeline", () 
     assert.equal(nativePlaybackCommand(playing, mode, 80, 120, 3000), undefined);
   }
   assert.equal(nativePlaybackCommand(playing, "playing", NaN, 120, 3000), undefined);
+});
+
+test("native pauses are published after playback even when a seek or a buffer occurred", () => {
+  assert.equal(nativeControlKind(playing, "seeked", "playing", true, true), undefined);
+  assert.equal(nativeControlKind(playing, "buffering", "playing", false, true), undefined);
+  assert.equal(nativeControlKind(playing, "paused", "playing", false, true), "pause");
+  assert.equal(nativeControlKind(playing, "paused", "playing", true, true), undefined);
+  assert.equal(nativeControlKind(playing, "paused", "paused", false, false), undefined);
+  assert.equal(nativeControlKind(paused, "playing", "playing", false, true), undefined);
 });

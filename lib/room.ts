@@ -21,6 +21,13 @@ export function roomTime(playback: Playback, serverNow: number) {
   return playback.position + (playback.playing ? Math.max(0, serverNow - playback.changedAt) / 1000 : 0);
 }
 
+export function nativeControlKind(state: Playback, event: string, lastContentMode: string, expected: boolean, started: boolean) {
+  if (expected) return;
+  if (event === "playing" && !state.playing && lastContentMode !== "playing") return "play";
+  if (event === "paused" && state.playing && lastContentMode === "playing") return "pause";
+  if (event === "seeked" && started) return "seek";
+}
+
 export function nativePlaybackCommand(state: Playback, mode: string, position: number, duration: number, now: number): PlaybackCommand | undefined {
   if (!Number.isFinite(position) || position < 0) return;
   if (mode === "ended") {
