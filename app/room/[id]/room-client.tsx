@@ -174,9 +174,11 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
           const pause = kodikPauseSync.current;
           const restoringPause = kodikFrame && pause?.version === state.version && Date.now() < pause.until;
           if (kodikFrame && pause?.version === state.version && value === "paused") pause.acknowledged = true;
+          // Kodik can report the old time and emit several seek events for a single API seek.
+          const kodikSeekEcho = kodikFrame && value === "seeked" && Date.now() < (nativeReplies.current.seeked ?? 0);
           const expected = restoringPause || (Date.now() < (nativeReplies.current[value] ?? 0)
-            && (value !== "seeked" || matchesSeek(position, expectedSeek.current)));
-          if (value !== "seeked" || expected) delete nativeReplies.current[value];
+            && (value !== "seeked" || kodikSeekEcho || matchesSeek(position, expectedSeek.current)));
+          if (!kodikSeekEcho && (value !== "seeked" || expected)) delete nativeReplies.current[value];
           const kind = nativeControlKind(state, value, contentMode.current, expected, contentStarted.current);
           if (kind === "seek" && Number.isFinite(position)) {
             pendingSeek.current = { position, sourceUrl: player.current?.source?.()?.url ?? frameSource.url };
@@ -199,6 +201,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
         if (value !== "seeked") setAdvertising(value === "advertising" || value === "ad-pending");
         if (value === "advertising" || adEnded) adChanged.current(value, ad?.preroll);
         if (adEnded || value === "playing") {
+          if (kodikFrame && firstPlayback) nativeReplies.current.seeked = Date.now() + 900;
           contentStarted.current = true;
           setBlocked(false);
           setOfferLocalStart(false);
@@ -348,7 +351,9 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
       if (intent && intent.version > state.version) return;
       nativeIntent.current = null;
       const seek = pendingSeek.current;
-      const command = sourceChanged || isAd ? undefined : intent?.version === state.version
+      const stillPausingKodik = state.source.provider === "kodik" && state.playing && intent?.kind === "pause"
+        && contentMode.current === "paused";
+      const command = sourceChanged || isAd ? undefined : intent && (intent.version === state.version || stillPausingKodik)
         ? { kind: intent.kind, position: intent.resumeAt ?? time, version: state.version }
         : seek?.sourceUrl === state.source.url
           ? { kind: "seek" as const, position: seek.position, version: state.version }
@@ -363,7 +368,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
           playing: mode.current === "playing" || isAd,
         });
       } else if (command) {
-        if (command.kind === "seek") pendingSeek.current = null;
+        if (command.kind === "seek" || command.kind === "pause") pendingSeek.current = null;
         nativeInFlight.current = command;
         request = send("room:playback", command);
       } else return;
@@ -375,6 +380,11 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
           if (sourceChanged) failedSelection.current = sent ? "" : localSource.url;
           if (!sent && nativeIntent.current && nativeIntent.current.version > (latest.current?.version ?? -1)) nativeIntent.current = null;
           const confirmed = latest.current;
+          if (sent && intent && command?.kind === "pause" && confirmed?.source.provider === "kodik"
+            && confirmed.source.url === state.source.url && confirmed.playing && contentMode.current === "paused"
+            && !nativeIntent.current) {
+            nativeIntent.current = { kind: "pause", version: confirmed.version };
+          }
           if (sent && seek && command?.kind === "seek" && !pendingSeek.current && confirmed?.source.url === seek.sourceUrl
             && (confirmed.playing || confirmed.source.provider !== "kodik" || confirmed.version <= command.version + 1)
             && confirmed.position !== seek.position) {

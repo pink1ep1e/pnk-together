@@ -268,6 +268,7 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
     let time = 0;
     let duration = 0;
     let ready = false;
+    let hasPlayed = false;
     const send = (method: string, args = {}) => {
       iframe.contentWindow?.postMessage({ key: "kodik_player_api", value: { method, ...args } }, url.origin);
     };
@@ -309,7 +310,10 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
       if (key === "kodik_player_duration_update" && Number.isFinite(value)) duration = value;
       if (["kodik_player_time", "kodik_player_time_update", "kodik_player_seek"].includes(key) && Number.isFinite(value)) time = value;
       if (key === "kodik_player_seek") events.status("seeked");
-      if (key === "kodik_player_play" || key === "kodik_player_video_started") events.status("playing");
+      if (key === "kodik_player_play" || key === "kodik_player_video_started" && !hasPlayed) {
+        hasPlayed = true;
+        events.status("playing");
+      }
       if (key === "kodik_player_pause") events.status("paused");
       if (key === "kodik_player_video_ended") events.status("ended");
       if (key === "kodik_player_advert_ended") events.status("ad-ended");
