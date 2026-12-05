@@ -163,7 +163,7 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
     }}>
     <div className="media-picker-field id-field">
       <input ref={input} id={id} type="text" aria-label="Название фильма или ссылка на видео" placeholder=" " maxLength={2048}
-        autoComplete="off" readOnly={saving} value={value}
+        autoComplete="off" disabled={disabled} readOnly={saving} value={value}
         onCompositionStart={() => { composing.current = true; dismissSearch(); }}
         onCompositionEnd={(event) => {
           composing.current = false;
