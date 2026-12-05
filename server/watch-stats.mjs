@@ -1,5 +1,5 @@
 import { db } from "../lib/db.mjs";
-import { addWatchRange, watchDay, watchDescriptor, watchSeconds } from "../lib/social.mjs";
+import { addWatchRange, finishedWatching, watchDay, watchDescriptor, watchSeconds } from "../lib/social.mjs";
 
 export async function saveWatchSample(userId, roomId, sample, previous, now) {
   const seconds = watchSeconds(sample, previous, now);
@@ -20,9 +20,7 @@ export async function saveWatchSample(userId, roomId, sample, previous, now) {
     const where = { userId_key: { userId, key: media.key } };
     const record = await tx.watchProgress.findUnique({ where });
     const watchedRanges = addWatchRange(record?.watchedRanges ?? [], previous.position, sample.position);
-    const length = duration ?? record?.duration;
-    const coverage = watchedRanges.reduce((total, [start, end]) => total + Math.max(0, Math.min(end, length ?? end) - start), 0);
-    const completedAt = record?.completedAt ?? (length && coverage >= length * 0.9 ? at : null);
+    const completedAt = record?.completedAt ?? (finishedWatching(watchedRanges, duration ?? record?.duration) ? at : null);
     await tx.watchProgress.upsert({ where,
       create: { userId, ...media, seconds, duration, watchedRanges, completedAt },
       update: { title: media.title, seconds: { increment: seconds }, duration, watchedRanges, completedAt },

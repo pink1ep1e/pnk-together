@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addWatchRange, mediaInfo, watchDay, watchDescriptor, watchingStreak, watchSeconds } from "../lib/social.mjs";
+import { addWatchRange, finishedWatching, mediaInfo, watchDay, watchDescriptor, watchingStreak, watchSeconds } from "../lib/social.mjs";
 
 test("viewing streaks use calendar days in Moscow", () => {
   const today = watchDay(new Date("2026-12-05T22:00:00Z"));
@@ -22,6 +22,12 @@ test("watch time rounds jitter and excludes pauses, ads and seeks", () => {
   assert.equal(watchSeconds({ ...sample, advertising: true }, previous, 4900), 0);
   assert.equal(watchSeconds({ ...sample, position: 90 }, previous, 4900), 0);
   assert.equal(watchSeconds({ ...sample, position: 15 }, previous, 4900), 0);
+});
+
+test("finishing an episode allows gaps from ad resync while requiring substantial coverage and the ending", () => {
+  assert.equal(finishedWatching([[1, 15], [35, 49], [51, 56], [65, 189]], 193), true);
+  assert.equal(finishedWatching([[0, 174]], 193), false);
+  assert.equal(finishedWatching([[0, 10], [185, 193]], 193), false);
 });
 
 test("changing Kodik translation keeps progress attached to the same episode", () => {
