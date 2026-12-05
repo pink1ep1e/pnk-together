@@ -12,6 +12,7 @@ import { kodikSelection, sameKodikTitle } from "@/lib/media-source.mjs";
 import { matchesSeek, nativeControlKind, nativePlaybackCommand, roomTime, type AccountPerson, type Playback, type PlaybackCommand, type RoomInfo, type RoomPerson } from "@/lib/room";
 import { useRoom } from "./use-room";
 import { RoomChat } from "./room-chat";
+import { SeriesMenu } from "./series-menu";
 
 function formatTime(seconds: number) {
   const whole = Math.max(0, Math.floor(seconds));
@@ -67,6 +68,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const blockedRef = useRef(blocked);
   blockedRef.current = blocked;
   const nativeSyncUntil = useRef(0);
+  const kodikPauseSync = useRef<{ version: number; until: number; acknowledged: boolean; sought: boolean } | null>(null);
   const nativeReplies = useRef<Partial<Record<"playing" | "paused" | "seeked", number>>>({});
   const expectedSeek = useRef(0);
   const pendingSeek = useRef<{ position: number; sourceUrl: string } | null>(null);
@@ -120,6 +122,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     if (!node) return;
     const embeddedFrame = frameSource.provider !== "file";
     const rutubeFrame = frameSource.provider === "rutube";
+    const kodikFrame = frameSource.provider === "kodik";
     let active = true;
     setReady(false);
     setBlocked(false);
@@ -135,6 +138,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     catchUpPending.current = false;
     adStart.current = null;
     nativeSyncUntil.current = 0;
+    kodikPauseSync.current = null;
     nativeReplies.current = {};
     pendingSeek.current = null;
     nativeRequest.current = null;
@@ -167,8 +171,11 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
         if (embeddedFrame && state && previous !== "advertising" && previous !== "ad-pending"
           && (value === "playing" || value === "paused" || value === "seeked")) {
           const position = player.current?.time() ?? NaN;
-          const expected = Date.now() < (nativeReplies.current[value] ?? 0)
-            && (value !== "seeked" || matchesSeek(position, expectedSeek.current));
+          const pause = kodikPauseSync.current;
+          const restoringPause = kodikFrame && pause?.version === state.version && Date.now() < pause.until;
+          if (kodikFrame && pause?.version === state.version && value === "paused") pause.acknowledged = true;
+          const expected = restoringPause || (Date.now() < (nativeReplies.current[value] ?? 0)
+            && (value !== "seeked" || matchesSeek(position, expectedSeek.current)));
           if (value !== "seeked" || expected) delete nativeReplies.current[value];
           const kind = nativeControlKind(state, value, contentMode.current, expected, contentStarted.current);
           if (kind === "seek" && Number.isFinite(position)) {
@@ -182,6 +189,9 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
             } else if (nativeIntent.current?.kind === "play") {
               nativeIntent.current = null;
             }
+          }
+          if (restoringPause && value !== "seeked") {
+            queueMicrotask(() => { if (active) syncNow.current(); });
           }
         }
         if (value === "playing") delete nativeReplies.current.paused;
@@ -217,8 +227,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const sync = useCallback((force = false) => {
     const adapter = player.current;
     const state = latest.current;
-    if (!adapter || !state || pendingSeek.current?.sourceUrl === state.source.url || nativeInFlight.current?.kind === "seek"
-      || (!force && nativeRequest.current) || (nativeIntent.current?.version ?? -1) >= state.version) return;
+    if (!adapter || !state) return;
     const observed = adapter.source?.();
     if (switchingFrame.current || (observed && observed.url !== state.source.url)) return;
     const length = adapter.duration();
@@ -226,12 +235,32 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     const target = length > 0 ? Math.min(expected, length) : expected;
     if (mode.current === "advertising" || mode.current === "ad-pending" || anchoringAfterAd.current
       || (state.playing && (blockedRef.current || (!force && mode.current === "buffering")))) return;
+    const kodikPaused = state.source.provider === "kodik" && !state.playing;
+    if (kodikPaused && kodikPauseSync.current?.version !== state.version) {
+      // Discard seeks from before the room pause. Apply pause first, then align
+      // the position after Kodik acknowledges it.
+      if (mode.current === "playing" || mode.current === "buffering" || nativeReplies.current.playing) {
+        pendingSeek.current = null;
+        kodikPauseSync.current = { version: state.version, until: 0, acknowledged: false, sought: false };
+      }
+    }
+    const pause = kodikPaused && kodikPauseSync.current?.version === state.version ? kodikPauseSync.current : null;
+    if (pause && (!pause.acknowledged || Date.now() < pause.until)
+      && (mode.current === "playing" || mode.current === "buffering" || nativeReplies.current.playing)) {
+      delete nativeReplies.current.playing;
+      pause.until = Date.now() + 1800;
+      nativeSyncUntil.current = pause.until;
+      adapter.pause();
+      return;
+    }
+    if (pendingSeek.current?.sourceUrl === state.source.url || nativeInFlight.current?.kind === "seek"
+      || (!force && nativeRequest.current) || (nativeIntent.current?.version ?? -1) >= state.version) return;
     const recovering = catchUpPending.current;
     if (nativeOwner && !force && !recovering) return;
     catchUpPending.current = false;
     const gap = Math.abs(adapter.time() - target);
     const startingEmbed = embedded && state.playing && !contentStarted.current;
-    const tolerance = recovering ? 0.04 : nativeOwner ? (state.playing ? 1.25 : 0.35)
+    const tolerance = kodikPaused ? 0.75 : recovering ? 0.04 : nativeOwner ? (state.playing ? 1.25 : 0.35)
       : force ? 0.04 : state.playing ? 1.25 : 0.6;
     function expect(event: "playing" | "paused" | "seeked") {
       if (!embedded) return;
@@ -240,7 +269,11 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
       nativeReplies.current[event] = deadline;
     }
 
-    if (!startingEmbed && gap > tolerance) {
+    if (!startingEmbed && gap > tolerance && (!pause || !pause.sought)) {
+      if (pause) {
+        pause.sought = true;
+        pause.until = Date.now() + 1800;
+      }
       expectedSeek.current = target;
       expect("seeked");
       adapter.seek(target);
@@ -308,6 +341,8 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
       }
       unexpectedSource.current = null;
       if (sourceChanged && localSource.url === failedSelection.current) return;
+      if (!sourceChanged && kodikPauseSync.current?.version === state.version
+        && (!kodikPauseSync.current.acknowledged || now < kodikPauseSync.current.until)) return;
       if (nativeRequest.current || anchoringAfterAd.current) return;
       const intent = nativeIntent.current;
       if (intent && intent.version > state.version) return;
@@ -341,6 +376,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
           if (!sent && nativeIntent.current && nativeIntent.current.version > (latest.current?.version ?? -1)) nativeIntent.current = null;
           const confirmed = latest.current;
           if (sent && seek && command?.kind === "seek" && !pendingSeek.current && confirmed?.source.url === seek.sourceUrl
+            && (confirmed.playing || confirmed.source.provider !== "kodik" || confirmed.version <= command.version + 1)
             && confirmed.position !== seek.position) {
             pendingSeek.current = seek;
           }
@@ -479,13 +515,9 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
             ["season", "Сезон", catalog.seasons, catalog.season],
             ["episode", "Серия", catalog.episodes, catalog.episode],
             ["translation", "Озвучка", catalog.translations, catalog.translation],
-          ] as const).map(([kind, label, options, value]) => options.length > 0 && <label key={kind}>
-            <span>{label}</span>
-            <select value={value ?? ""} disabled={!canSelectKodik || options.length === 1}
-              onChange={(event) => void selectKodik(kind, Number(event.target.value))}>
-              {options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
-            </select>
-          </label>)}
+          ] as const).map(([kind, label, options, value]) => options.length > 0 &&
+            <SeriesMenu key={kind} label={label} options={options} value={value} disabled={!canSelectKodik}
+              onSelect={(id) => void selectKodik(kind, id)} />)}
         </div>}
         <div className="player" ref={fullscreen}>
           <div className="player-mount" ref={mount} />
