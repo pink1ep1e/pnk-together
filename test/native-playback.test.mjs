@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { matchesSeek, nativeControlKind, nativePlaybackCommand } from "../lib/room.ts";
+import { matchesSeek, nativeControlKind, nativePlaybackCommand, shouldAlignKodik } from "../lib/room.ts";
 
 const paused = { playing: false, position: 0, changedAt: 1000, version: 3 };
 const playing = { ...paused, playing: true, position: 5, version: 4 };
@@ -39,4 +39,21 @@ test("a new keyboard seek is distinct from an acknowledgement of an earlier posi
   assert.equal(matchesSeek(25.1, 25), true);
   assert.equal(matchesSeek(30, 25), false);
   assert.equal(matchesSeek(20, 25), false);
+});
+
+test("Kodik leaves each viewer at their own position on pause and tolerates small drift on play", () => {
+  const context = { started: true, initial: false, explicit: false, playing: true, sinceSeek: 9000 };
+  assert.equal(shouldAlignKodik(paused, 30, { ...context, initial: true }), false);
+  assert.equal(shouldAlignKodik(playing, 10, context), false);
+  assert.equal(shouldAlignKodik(playing, 10.1, context), true);
+  assert.equal(shouldAlignKodik(playing, 10.1, { ...context, sinceSeek: 1500 }), false);
+  assert.equal(nativePlaybackCommand(playing, "playing", 60, 120, 3000, false), undefined);
+  assert.equal(nativePlaybackCommand(playing, "paused", 7.2, 120, 3000, false).kind, "pause");
+});
+
+test("Kodik still applies an explicit seek and restores saved position after the player starts", () => {
+  const context = { started: true, initial: false, explicit: true, playing: false, sinceSeek: 0 };
+  assert.equal(shouldAlignKodik(paused, 2, context), true);
+  assert.equal(shouldAlignKodik(paused, 2, { ...context, started: false }), false);
+  assert.equal(shouldAlignKodik(playing, 4, { ...context, explicit: false, initial: true, playing: true }), true);
 });

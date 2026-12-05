@@ -236,7 +236,7 @@ export function bindRooms(io) {
         const latest = await db.room.findUniqueOrThrow({ where: { id: roomId } });
         return { playback: playback(latest) };
       }
-      const next = playback({ ...data, source: current.source });
+      const next = { ...playback({ ...data, source: current.source }), change: input.kind };
       channel.emit("room:playback", next);
       return { playback: next };
     });
