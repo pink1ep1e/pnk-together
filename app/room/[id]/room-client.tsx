@@ -33,7 +33,6 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const fullscreen = useRef<HTMLDivElement>(null);
   const player = useRef<Player | null>(null);
   const [frameSource, setFrameSource] = useState(room.source);
-  const initialPosition = useRef(room.position);
   const [kodik, setKodik] = useState<{ url: string; catalog: KodikCatalog } | null>(null);
   const [selectingKodik, setSelectingKodik] = useState(false);
   const switchingFrame = useRef(false);
@@ -154,9 +153,6 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     unexpectedSource.current = null;
     failedSelection.current = "";
     lastSharedAt.current = 0;
-    const snapshot = latest.current;
-    const startPosition = snapshot?.source.url === frameSource.url ? snapshot.position
-      : frameSource.url === room.source.url ? initialPosition.current : 0;
     const timer = window.setTimeout(() => setMediaError(true), 17000);
     const cleanup = attachPlayer(frameSource, node, {
       kodikCatalog(catalog) {
@@ -221,9 +217,9 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
       },
       blocked() { if (active) setBlocked(true); },
       error() { if (active) { clearTimeout(timer); setMediaError(true); } },
-    }, startPosition);
+    });
     return () => { active = false; clearTimeout(timer); player.current = null; cleanup(); };
-  }, [frameSource, latest, owner, retry, room.source.url]);
+  }, [frameSource, latest, owner, retry]);
 
   const playLocal = useCallback((adapter: Player) => {
     const handleError = (reason: unknown) => {
@@ -509,6 +505,13 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const displayTime = seeking ?? position;
   const seekTime = Math.min(displayTime, duration || 1);
   const canControl = ready && online && !!playback && !mediaError;
+  const savedKodikPosition = provider === "kodik" && url === room.source.url && room.position >= 1 ? room.position : null;
+  function seekRoom(target: number | null) {
+    const state = latest.current;
+    if (!state || target === null || !canControl) return;
+    const length = player.current?.duration() || 0;
+    void send("room:playback", { kind: "seek", position: length > 0 ? Math.min(target, length) : target, version: state.version });
+  }
   const showPlay = ready && !mediaError && (needActivation || (canControl && !playing));
   function viewingStatus(person: RoomPerson) {
     const watching = person.watching;
@@ -593,12 +596,10 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
           </div>
           {provider === "kodik" && <form className="room-sync-time" onSubmit={(event) => {
             event.preventDefault();
-            const state = latest.current;
-            const target = parsePlaybackTime(syncTime);
-            if (!state || target === null || !canControl) return;
-            const length = player.current?.duration() || 0;
-            void send("room:playback", { kind: "seek", position: length > 0 ? Math.min(target, length) : target, version: state.version });
+            seekRoom(parsePlaybackTime(syncTime));
           }}>
+            {savedKodikPosition !== null && <button className="room-saved-time" type="button" disabled={!canControl}
+              onClick={() => seekRoom(savedKodikPosition)}>К сохранённому {formatTime(savedKodikPosition)}</button>}
             <input aria-label="Время видео" placeholder="0:00" maxLength={14} autoComplete="off"
               value={syncTime} onChange={(event) => setSyncTime(event.target.value)} />
             <button type="submit" disabled={!canControl || parsePlaybackTime(syncTime) === null}>Перейти у всех</button>

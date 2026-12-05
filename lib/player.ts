@@ -72,7 +72,7 @@ function loadSDK(url: string, available: () => boolean) {
   return task;
 }
 
-export function attachPlayer(source: Source, mount: HTMLElement, events: Events, startPosition = 0) {
+export function attachPlayer(source: Source, mount: HTMLElement, events: Events) {
   if (source.provider === "file") {
     const video = document.createElement("video");
     video.playsInline = true;
@@ -265,7 +265,7 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events,
   } else if (source.provider === "kodik") {
     let activeSource = source;
     let reported: Source | null = null;
-    let time = startPosition;
+    let time = 0;
     let duration = 0;
     let ready = false;
     let hasPlayed = false;
@@ -328,7 +328,6 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events,
       const resolved = parseSource(actual);
       if (resolved?.provider !== "kodik") throw new Error("Invalid Kodik player");
       const embed = new URL(resolved.url);
-      if (startPosition >= 1) embed.searchParams.set("start_from", String(Math.floor(startPosition)));
       if (catalog) {
         reported = kodikSelection(source.url, { season: catalog.season, episode: catalog.episode,
           translation: { id: catalog.translation } });

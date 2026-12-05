@@ -255,11 +255,13 @@ h1, h2, h3, p { margin: 0; }
 .room-notice a { pointer-events: auto; text-decoration: underline; color: #a8c9ff; }
 .room-embed-footer { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .room-embed-notices { display: grid; gap: 5px; }
-.room-sync-time { display: flex; gap: 5px; max-width: 100%; margin-inline-start: auto; }
+.room-sync-time { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; max-width: 100%; margin-inline-start: auto; }
 .room-sync-time :is(input, button) { min-height: 34px; padding: 5px 10px; border: 0; border-radius: 10px; color: var(--text); font-size: 13px; }
 .room-sync-time input { width: 78px; background: var(--field); font-variant-numeric: tabular-nums; }
 .room-sync-time input:focus { background: #272a32; outline: none; }
 .room-sync-time button { background: var(--blue); }
+.room-sync-time .room-saved-time { background: var(--field); }
+.room-sync-time .room-saved-time:hover { background: #272a32; }
 
 .room-sidebar { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; height: max(360px, calc(100dvh - 98px)); }
 .room-attendees { display: flex; align-items: flex-end; gap: 10px; min-width: 0; }
