@@ -1,5 +1,5 @@
 import type { Source } from "./media";
-import { parseSource, partnerSource } from "./media-source.mjs";
+import { kodikSelection, parseSource, partnerSource, sameKodikEpisode } from "./media-source.mjs";
 
 type VideoState = { time?: number; duration?: number };
 type EmbeddedPlayer = {
@@ -140,6 +140,7 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
   const url = new URL(source.url);
   const sdk = window as SDKWindow;
   let closed = false;
+  let deferredSrc = false;
   let cleanup: (() => void) | undefined;
 
   if (source.provider === "peertube") {
@@ -260,6 +261,7 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
     cleanup = () => window.removeEventListener("message", receive);
   } else if (source.provider === "kodik") {
     let activeSource = source;
+    let reported: Source | null = null;
     let time = 0;
     let duration = 0;
     let ready = false;
@@ -283,16 +285,22 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
       const { key, value } = payload ?? {};
       if (typeof key !== "string" || !key.startsWith("kodik_player_")) return;
       markReady();
-      if (key === "kodik_player_current_episode" && url.pathname.startsWith("/serial/")) {
-        const selected = new URL(activeSource.url);
-        for (const name of ["season", "episode"]) {
-          if (Number.isInteger(value?.[name]) && value[name] > 0) selected.searchParams.set(name, String(value[name]));
-        }
-        const next = parseSource(selected.href);
+      if (key === "kodik_player_current_episode") {
+        const previous = reported;
+        reported = kodikSelection(source.url, value);
+        if (!reported) return;
+        const selectedEpisode = !sameKodikEpisode((previous ?? activeSource).url, reported.url);
+        const selectedDub = previous && new URL(previous.url).searchParams.get("translation")
+          !== new URL(reported.url).searchParams.get("translation");
+        if (!selectedDub && (!selectedEpisode || !previous && url.searchParams.has("episode"))) return;
+        const next = kodikSelection(activeSource.url, { season: value?.season, episode: value?.episode,
+          translation: selectedDub ? value?.translation : undefined });
         if (next && next.url !== activeSource.url) {
           activeSource = next;
-          time = 0;
-          duration = 0;
+          if (selectedEpisode) {
+            time = 0;
+            duration = 0;
+          }
         }
       }
       if (key === "kodik_player_duration_update" && Number.isFinite(value)) duration = value;
@@ -303,11 +311,25 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
       if (key === "kodik_player_video_ended") events.status("ended");
       if (key === "kodik_player_advert_ended") events.status("ad-ended");
     }
-    iframe.addEventListener("load", markReady);
+    const load = () => { if (iframe.getAttribute("src")) markReady(); };
+    const controller = new AbortController();
+    if (url.searchParams.has("translation")) {
+      deferredSrc = true;
+      void fetch(`/api/media/kodik?source=${encodeURIComponent(source.url)}`, { signal: controller.signal }).then(async (response) => {
+        if (!response.ok) throw new Error("Kodik translation unavailable");
+        const { url: actual } = await response.json() as { url: string };
+        if (closed) return;
+        const resolved = parseSource(actual);
+        if (resolved?.provider !== "kodik") throw new Error("Invalid Kodik player");
+        iframe.src = resolved.url;
+      }).catch(() => { if (!closed) events.error(); });
+    }
+    iframe.addEventListener("load", load);
     window.addEventListener("message", receive);
     const timer = window.setInterval(() => send("get_time"), 1000);
     cleanup = () => {
-      iframe.removeEventListener("load", markReady);
+      controller.abort();
+      iframe.removeEventListener("load", load);
       window.clearInterval(timer);
       window.removeEventListener("message", receive);
     };
@@ -354,7 +376,7 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
       instance.on("error", events.error);
     }).catch(() => { if (!closed) events.error(); });
   }
-  iframe.src = url.href;
+  if (!deferredSrc) iframe.src = url.href;
   mount.append(iframe);
   return () => { closed = true; cleanup?.(); iframe.remove(); };
 }

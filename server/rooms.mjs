@@ -1,5 +1,6 @@
 import { db } from "../lib/db.mjs";
-import { parseSource, partnerSource } from "../lib/media-source.mjs";
+import { parseSource, partnerSource, sameKodikEpisode, sameKodikTitle } from "../lib/media-source.mjs";
+import { resolveKodikEmbed } from "../lib/kodik-embed.mjs";
 import { partnerEmbedUrl } from "../lib/partner-embeds.mjs";
 import { roomExpiresAt } from "../lib/room-lifetime.mjs";
 import { getSession, sessionCookie } from "../lib/session.mjs";
@@ -194,14 +195,20 @@ export function bindRooms(io) {
     });
 
     handle("room:episode", async (input) => {
-      if (!owner) return { error: "Видео управляет ведущий." };
       const source = typeof input?.url === "string" ? parseSource(input.url) : null;
       if (!source || typeof input.previous !== "string" || !validPosition(input.position)
         || typeof input.playing !== "boolean") return { error: "Не удалось сохранить выбранную серию." };
       const current = await db.room.findUniqueOrThrow({ where: { id: roomId } });
       if (source.provider === "file" || source.provider !== current.source.provider
         || input.previous !== current.source.url || source.url === current.source.url) return { playback: playback(current) };
-      const data = { source, playing: input.playing, position: input.position, changedAt: new Date(), version: { increment: 1 } };
+      if (!owner && source.provider !== "kodik") return { error: "Видео управляет ведущий." };
+      let position = input.position;
+      if (source.provider === "kodik") {
+        if (!sameKodikTitle(current.source.url, source.url)) return { error: "Серия принадлежит другому видео." };
+        if (!await resolveKodikEmbed(source.url)) return { error: "Kodik не вернул ссылку на выбранную озвучку." };
+        position = sameKodikEpisode(current.source.url, source.url) ? input.position : 0;
+      }
+      const data = { source, playing: input.playing, position, changedAt: new Date(), version: { increment: 1 } };
       const result = await db.room.updateMany({ where: { id: roomId, source: { equals: current.source } }, data });
       const latest = playback(await db.room.findUniqueOrThrow({ where: { id: roomId } }));
       if (result.count) channel.emit("room:playback", latest);

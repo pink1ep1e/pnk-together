@@ -27,6 +27,7 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
   const [search, setSearch] = useState<SearchResponse | null>(null);
   const [titles, setTitles] = useState<FilmResult[]>([]);
   const [film, setFilm] = useState<FilmResult | null>(null);
+  const [view, setView] = useState<"films" | "videos" | null>(null);
   const [catalog, setCatalog] = useState<CatalogId | "all">("all");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -36,10 +37,20 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
   const composing = useRef(false);
   const input = useRef<HTMLInputElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
   const direct = parseSource(value.trim());
   const catalogChoices = [...new Set(search?.results.map((result) => result.catalog))];
-  const titleImage = (title: FilmResult) => title.poster ?? search?.results.find((video) => video.thumbnail
-    && ` ${words(video.title)} `.includes(` ${words(title.title)} `))?.thumbnail;
+  const activeView = view ?? (titles.length ? "films" : "videos");
+  const titleImage = (title: FilmResult) => {
+    if (title.poster) return title.poster;
+    const name = ` ${words(title.title)} `;
+    const duplicates = titles.some((other) => other.id !== title.id && words(other.title) === words(title.title));
+    return search?.results.find((video) => {
+      const label = ` ${words(video.title)} `;
+      return video.thumbnail && label.includes(name) && (!duplicates || title.year && label.includes(` ${title.year} `));
+    })?.thumbnail;
+  };
+  useEffect(() => { if (scroll.current) scroll.current.scrollTop = 0; }, [activeView, film, catalog]);
   const cancelSearch = useCallback(() => {
     if (debounce.current !== null) clearTimeout(debounce.current);
     debounce.current = null;
@@ -60,6 +71,7 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
     setSearch(null);
     setTitles([]);
     setFilm(null);
+    setView(null);
     setError("");
   }
 
@@ -110,6 +122,7 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
     setTitles([]);
     setFilm(title ?? null);
     setCatalog("all");
+    setView(null);
     setError("");
     setBusy(true);
     const controller = new AbortController();
@@ -165,6 +178,10 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
           queueSearch(event.target.value);
         }}
         onKeyDown={(event) => {
+          if (event.key === "ArrowDown" && scroll.current) {
+            const first = scroll.current.querySelector<HTMLButtonElement>("[data-media-result]:not(:disabled)");
+            if (first) { event.preventDefault(); first.focus(); }
+          }
           if (event.key === "Enter" && !event.nativeEvent.isComposing) {
             event.preventDefault();
             void submit();
@@ -176,16 +193,25 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
         <Icon name={direct ? "Link2Icon" : "SearchIcon"} />
       </button>
     </div>
-    {busy && !search && !titles.length && !film && <p className="media-picker-status" role="status">Ищем видео…</p>}
-    {error && !titles.length && !film && <p className="media-picker-status error" role="alert">{error}</p>}
-    {(search || titles.length > 0 || film) && <div className="media-results">
-      {titles.length > 0 && <>
-        <p className="media-picker-status">Фильмы и сериалы</p>
+    {(busy || error || search || titles.length > 0 || film) && <div className="media-results">
+      {!film && <div className="media-result-tabs" role="group" aria-label="Тип результатов">
+        <button type="button" aria-pressed={activeView === "films"} onClick={() => setView("films")}>Фильмы и сериалы</button>
+        <button type="button" aria-pressed={activeView === "videos"} onClick={() => setView("videos")}>Видео</button>
+      </div>}
+      {film && <div className="media-film-heading">
+        <button type="button" className="icon-button media-back" aria-label="Назад к фильмам" onClick={() => {
+          input.current?.focus();
+          void findVideos(value.trim());
+        }}><Icon name="ArrowRightIcon" /></button>
+        <div><strong>{film.title}</strong><small>{film.year ? `${film.year} · ` : ""}{film.kind === "series" ? "Сериал" : "Фильм"}</small></div>
+      </div>}
+      <div className="media-search-scroll" ref={scroll}>
+      {!film && activeView === "films" && (titles.length > 0 ? <>
         <ul className="media-title-list" aria-label="Фильмы и сериалы">
           {titles.map((title) => {
             const poster = titleImage(title);
             return <li key={title.id}>
-            <button type="button" className="media-title" disabled={disabled || saving}
+            <button type="button" className="media-title" data-media-result disabled={disabled || saving}
               onClick={() => {
                 input.current?.focus();
                 void findVideos(`${title.title}${title.year ? ` ${title.year}` : ""}`, title);
@@ -197,20 +223,14 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
                 {title.rating && <span className="media-rating">{title.rating.toFixed(1)}</span>}
               </span>
               <span><strong>{title.title}</strong><small>{title.year ? `${title.year} · ` : ""}{title.kind === "series" ? "Сериал" : "Фильм"}</small></span>
+              <Icon name="ArrowRightIcon" size={15} />
             </button>
           </li>;
           })}
         </ul>
         <p className="media-title-credit"><a href="https://www.wikidata.org/" target="_blank" rel="noreferrer">Wikidata</a> · <a href="https://www.tvmaze.com/" target="_blank" rel="noreferrer">TVmaze</a></p>
-      </>}
+      </> : <p className="media-picker-status" role="status">{busy ? "Ищем фильмы и сериалы…" : error || "Фильмы и сериалы не найдены."}</p>)}
       {film && <>
-        <div className="media-film-heading">
-          <button type="button" className="icon-button media-back" aria-label="Назад к фильмам" onClick={() => {
-            input.current?.focus();
-            void findVideos(value.trim());
-          }}><Icon name="ArrowRightIcon" /></button>
-          <strong>{film.title}{film.year ? `, ${film.year}` : ""}</strong>
-        </div>
         <p className="media-picker-status">Выберите источник</p>
         <ul className="media-film-sources" aria-label="Источники фильма">
           {filmCatalogs.map((site) => {
@@ -219,7 +239,7 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
             const available = Boolean(embed || found);
             const supportedSearch = site === "rutube" || site === "vk";
             return <li key={site}>
-              <button type="button" aria-pressed={catalog === site} disabled={disabled || saving || !available} onClick={() => {
+              <button type="button" data-media-result aria-pressed={catalog === site} disabled={disabled || saving || !available} onClick={() => {
                 if (embed) void pick(embed, film.title, film.title);
                 else setCatalog(site);
               }}>
@@ -231,22 +251,26 @@ export function MediaPicker({ id, disabled, onSelect, onEdit }: Props) {
           })}
         </ul>
       </>}
-      {search && !film && <p className="media-picker-status" role="status">{search.results.length ? "Видео из каталогов" : titles.length ? "Видео в каталогах не найдены" : "Ничего не найдено"}</p>}
+      {(film || activeView === "videos") && <>
+      {busy && !search && <p className="media-picker-status" role="status">Ищем видео…</p>}
+      {error && <p className="media-picker-status error" role="alert">{error}</p>}
+      {search && !search.results.length && <p className="media-picker-status" role="status">Ничего не найдено.</p>}
       {!!search?.unavailable.length && !film && <p className="media-picker-status">Временно недоступны: {search.unavailable.map((site) => mediaCatalogs[site]).join(", ")}</p>}
-      {film && busy && !search && <p className="media-picker-status" role="status">Ищем видео для фильма…</p>}
-      {film && error && <p className="media-picker-status error" role="alert">{error}</p>}
       {search && catalogChoices.length > 1 && <div className="media-catalogs" aria-label="Плееры">
         <button type="button" aria-pressed={catalog === "all"} onClick={() => setCatalog("all")}>Все</button>
         {catalogChoices.map((site) => <button key={site} type="button" aria-pressed={catalog === site} onClick={() => setCatalog(site)}>{mediaCatalogs[site]}</button>)}
       </div>}
       {search && <ul aria-label="Найденные видео">
         {search.results.filter((result) => catalog === "all" || result.catalog === catalog).map(({ source, catalog: site, title, duration }) => <li key={`${site}:${source.url}`}>
-          <button type="button" onClick={() => void pick(source.url, title, title)} disabled={disabled || saving}>
-            <span>{title}</span>
-            <small>{mediaCatalogs[site]}{typeof duration === "number" && duration >= 60 ? ` · ${Math.floor(duration / 60)} мин` : ""}</small>
+          <button type="button" className="media-video" data-media-result onClick={() => void pick(source.url, title, title)} disabled={disabled || saving}>
+            <span className="media-video-icon"><Icon name="Play" size={16} /></span>
+            <span><strong>{title}</strong><small>{mediaCatalogs[site]}{typeof duration === "number" && duration >= 60 ? ` · ${Math.floor(duration / 60)} мин` : ""}</small></span>
+            <Icon name="ArrowRightIcon" size={15} />
           </button>
         </li>)}
       </ul>}
+      </>}
+      </div>
     </div>}
   </div>;
 }

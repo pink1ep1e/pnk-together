@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseSource } from "../lib/media-source.mjs";
+import { kodikSelection, parseSource, sameKodikEpisode, sameKodikTitle } from "../lib/media-source.mjs";
+import { resolveKodikEmbed } from "../lib/kodik-embed.mjs";
 import { partnerEmbedUrl } from "../lib/partner-embeds.mjs";
 
 test("Kodik uses its real embed domain and retains valid episode parameters", () => {
@@ -33,4 +34,22 @@ test("a partner source resolves only to the configured embed for its film ID", (
     if (previous === undefined) delete process.env.VIBIX_EMBED_TEMPLATE;
     else process.env.VIBIX_EMBED_TEMPLATE = previous;
   }
+});
+
+test("Kodik series and voice-over choices stay attached to the same title", () => {
+  const base = "https://kodikplayer.com/find-player?shikimoriID=42897&types=anime-serial%2Canime";
+  const chosen = kodikSelection(base, { season: 1, episode: 3, translation: { id: 609 } });
+  assert.equal(chosen.url, base + "&season=1&episode=3&translation=609");
+  assert.equal(sameKodikTitle(base, chosen.url), true);
+  assert.equal(sameKodikEpisode(base, chosen.url), false);
+  assert.equal(sameKodikEpisode(chosen.url, chosen.url.replace("609", "643")), true);
+  assert.equal(sameKodikTitle(base, base.replace("42897", "12")), false);
+});
+
+test("a Kodik translation resolves to its own embed without dropping the episode", async (t) => {
+  const source = "https://kodikplayer.com/serial/377/0264da67c3d34cd8bd86caa8233e97f5/720p?season=1&episode=2&translation=609";
+  const tag = '<option data-media-type="serial" data-id="609" data-media-id="31583" data-media-hash="6f1adcfcd1392ffe5fe454b7da43f597">AniDUB</option>';
+  t.mock.method(globalThis, "fetch", async () => new Response(tag));
+  assert.equal(await resolveKodikEmbed(source),
+    "https://kodikplayer.com/serial/31583/6f1adcfcd1392ffe5fe454b7da43f597/720p?season=1&episode=2");
 });

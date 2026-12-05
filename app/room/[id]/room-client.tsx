@@ -33,6 +33,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const [frameSource, setFrameSource] = useState(room.source);
   const switchingFrame = useRef(false);
   const unexpectedSource = useRef<{ url: string; since: number } | null>(null);
+  const failedSelection = useRef("");
   const lastSharedAt = useRef(0);
   const mode = useRef("paused");
   const contentMode = useRef<"playing" | "paused">("paused");
@@ -106,7 +107,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   };
 
   useEffect(() => {
-    if (frameSource.url === url || player.current?.source?.()?.url === url) return;
+    if ((player.current?.source?.()?.url ?? frameSource.url) === url) return;
     switchingFrame.current = true;
     setFrameSource({ provider, url });
   }, [frameSource.url, provider, url]);
@@ -138,6 +139,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     nativeIntent.current = null;
     switchingFrame.current = false;
     unexpectedSource.current = null;
+    failedSelection.current = "";
     lastSharedAt.current = 0;
     const timer = window.setTimeout(() => setMediaError(true), 17000);
     const cleanup = attachPlayer(frameSource, node, {
@@ -288,7 +290,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
             && nativeInFlight.current?.kind !== "seek" && now >= nativeSyncUntil.current, version: state.version });
       }
       const sourceChanged = observed && observed.url !== state.source.url;
-      if (sourceChanged && !owner) {
+      if (sourceChanged && !owner && localSource.provider !== "kodik") {
         if (unexpectedSource.current?.url !== observed.url) {
           unexpectedSource.current = { url: observed.url, since: now };
         } else if (now - unexpectedSource.current.since > 1500) {
@@ -299,6 +301,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
         return;
       }
       unexpectedSource.current = null;
+      if (sourceChanged && localSource.url === failedSelection.current) return;
       if (nativeRequest.current || anchoringAfterAd.current) return;
       const intent = nativeIntent.current;
       if (intent && intent.version > state.version) return;
@@ -328,6 +331,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
         if (nativeRequest.current === request) {
           nativeRequest.current = null;
           nativeInFlight.current = undefined;
+          if (sourceChanged) failedSelection.current = sent ? "" : localSource.url;
           if (!sent && nativeIntent.current && nativeIntent.current.version > (latest.current?.version ?? -1)) nativeIntent.current = null;
           const confirmed = latest.current;
           if (sent && seek && command?.kind === "seek" && !pendingSeek.current && confirmed?.source.url === seek.sourceUrl
