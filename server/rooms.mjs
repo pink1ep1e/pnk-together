@@ -1,6 +1,6 @@
 import { db } from "../lib/db.mjs";
-import { parseSource, partnerSource, sameKodikEpisode, sameKodikTitle } from "../lib/media-source.mjs";
-import { resolveKodikEmbed } from "../lib/kodik-embed.mjs";
+import { kodikSelection, parseSource, partnerSource, sameKodikEpisode, sameKodikTitle } from "../lib/media-source.mjs";
+import { getKodikCatalog, resolveKodikEmbed } from "../lib/kodik-embed.mjs";
 import { partnerEmbedUrl } from "../lib/partner-embeds.mjs";
 import { roomExpiresAt } from "../lib/room-lifetime.mjs";
 import { getSession, sessionCookie } from "../lib/session.mjs";
@@ -206,7 +206,11 @@ export function bindRooms(io) {
       if (source.provider === "kodik") {
         if (!sameKodikTitle(current.source.url, source.url)) return { error: "Серия принадлежит другому видео." };
         if (!await resolveKodikEmbed(source.url)) return { error: "Kodik не вернул ссылку на выбранную озвучку." };
-        position = sameKodikEpisode(current.source.url, source.url) ? input.position : 0;
+        const currentUrl = new URL(current.source.url);
+        const catalog = !currentUrl.searchParams.has("episode") && input.position > 0
+          ? await getKodikCatalog(current.source.url) : null;
+        const observed = catalog ? kodikSelection(current.source.url, catalog)?.url : null;
+        position = sameKodikEpisode(observed ?? current.source.url, source.url) ? input.position : 0;
       }
       const data = { source, playing: input.playing, position, changedAt: new Date(), version: { increment: 1 } };
       const result = await db.room.updateMany({ where: { id: roomId, source: { equals: current.source } }, data });

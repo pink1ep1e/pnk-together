@@ -7,7 +7,8 @@ import { MediaPicker } from "@/components/media-picker";
 import { Avatar } from "@/components/avatar";
 import { RoomAttendees } from "@/components/room-attendees";
 import { loginHref } from "@/lib/config";
-import { attachPlayer, type Player } from "@/lib/player";
+import { attachPlayer, type KodikCatalog, type Player } from "@/lib/player";
+import { kodikSelection, sameKodikTitle } from "@/lib/media-source.mjs";
 import { matchesSeek, nativeControlKind, nativePlaybackCommand, roomTime, type AccountPerson, type Playback, type PlaybackCommand, type RoomInfo, type RoomPerson } from "@/lib/room";
 import { useRoom } from "./use-room";
 import { RoomChat } from "./room-chat";
@@ -31,6 +32,8 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const fullscreen = useRef<HTMLDivElement>(null);
   const player = useRef<Player | null>(null);
   const [frameSource, setFrameSource] = useState(room.source);
+  const [kodik, setKodik] = useState<{ url: string; catalog: KodikCatalog } | null>(null);
+  const [selectingKodik, setSelectingKodik] = useState(false);
   const switchingFrame = useRef(false);
   const unexpectedSource = useRef<{ url: string; since: number } | null>(null);
   const failedSelection = useRef("");
@@ -107,7 +110,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   };
 
   useEffect(() => {
-    if ((player.current?.source?.()?.url ?? frameSource.url) === url) return;
+    if ((provider === "kodik" ? frameSource.url : player.current?.source?.()?.url ?? frameSource.url) === url) return;
     switchingFrame.current = true;
     setFrameSource({ provider, url });
   }, [frameSource.url, provider, url]);
@@ -143,6 +146,9 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     lastSharedAt.current = 0;
     const timer = window.setTimeout(() => setMediaError(true), 17000);
     const cleanup = attachPlayer(frameSource, node, {
+      kodikCatalog(catalog) {
+        if (active) setKodik({ url: frameSource.url, catalog });
+      },
       ready(value) {
         if (!active) return;
         clearTimeout(timer);
@@ -421,6 +427,23 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   }
 
   const online = status === "online";
+  const catalog = provider === "kodik" && kodik && sameKodikTitle(kodik.url, url) ? kodik.catalog : null;
+  const canSelectKodik = online && !!playback && !selectingKodik && kodik?.url === url;
+  async function selectKodik(kind: "season" | "episode" | "translation", id: number) {
+    const state = latest.current;
+    if (!catalog || !canSelectKodik || !state || state.source.url !== url) return;
+    const source = kodikSelection(url, {
+      season: kind === "season" ? id : catalog.season,
+      episode: kind === "season" ? 1 : kind === "episode" ? id : catalog.episode,
+      translation: kind === "translation" ? { id } : undefined,
+    });
+    if (!source || source.url === url) return;
+    setSelectingKodik(true);
+    try {
+      await send("room:episode", { previous: url, url: source.url,
+        position: kind === "translation" ? roomTime(state, Date.now() + clock.current) : 0, playing: state.playing });
+    } finally { setSelectingKodik(false); }
+  }
   const needActivation = playback?.playing && (offerLocalStart || blocked);
   const displayTime = seeking ?? position;
   const seekTime = Math.min(displayTime, duration || 1);
@@ -450,7 +473,20 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     <main className="room-layout" id="main">
     <h1 className="visually-hidden">Комната просмотра</h1>
     <div className="room-grid">
-      <div className={`room-video${embedded ? " room-video-embed" : ""}`}>
+      <div className={`room-video${embedded ? " room-video-embed" : ""}${catalog ? " room-video-with-selection" : ""}`}>
+        {catalog && <div className="room-series-controls" role="group" aria-label="Выбор для всей комнаты">
+          {([
+            ["season", "Сезон", catalog.seasons, catalog.season],
+            ["episode", "Серия", catalog.episodes, catalog.episode],
+            ["translation", "Озвучка", catalog.translations, catalog.translation],
+          ] as const).map(([kind, label, options, value]) => options.length > 0 && <label key={kind}>
+            <span>{label}</span>
+            <select value={value ?? ""} disabled={!canSelectKodik || options.length === 1}
+              onChange={(event) => void selectKodik(kind, Number(event.target.value))}>
+              {options.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+            </select>
+          </label>)}
+        </div>}
         <div className="player" ref={fullscreen}>
           <div className="player-mount" ref={mount} />
           {!embedded && <>

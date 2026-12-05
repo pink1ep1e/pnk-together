@@ -1,4 +1,5 @@
 import type { Source } from "./media";
+import type { readKodikCatalog } from "./kodik-embed.mjs";
 import { kodikSelection, parseSource, partnerSource, sameKodikEpisode } from "./media-source.mjs";
 
 type VideoState = { time?: number; duration?: number };
@@ -29,6 +30,7 @@ export type Player = {
 };
 
 type ContentState = "playing" | "paused";
+export type KodikCatalog = ReturnType<typeof readKodikCatalog>;
 
 type Events = {
   ready(player: Player): void;
@@ -38,6 +40,7 @@ type Events = {
   ): void;
   blocked(): void;
   error(): void;
+  kodikCatalog?(catalog: KodikCatalog): void;
 };
 
 const scripts = new Map<string, Promise<void>>();
@@ -313,17 +316,28 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
     }
     const load = () => { if (iframe.getAttribute("src")) markReady(); };
     const controller = new AbortController();
-    if (url.searchParams.has("translation")) {
-      deferredSrc = true;
-      void fetch(`/api/media/kodik?source=${encodeURIComponent(source.url)}`, { signal: controller.signal }).then(async (response) => {
-        if (!response.ok) throw new Error("Kodik translation unavailable");
-        const { url: actual } = await response.json() as { url: string };
-        if (closed) return;
-        const resolved = parseSource(actual);
-        if (resolved?.provider !== "kodik") throw new Error("Invalid Kodik player");
-        iframe.src = resolved.url;
-      }).catch(() => { if (!closed) events.error(); });
-    }
+    deferredSrc = true;
+    void fetch(`/api/media/kodik?source=${encodeURIComponent(source.url)}`, { signal: controller.signal }).then(async (response) => {
+      if (!response.ok) throw new Error("Kodik embed unavailable");
+      const { url: actual, catalog } = await response.json() as { url: string; catalog: KodikCatalog | null };
+      if (closed) return;
+      const resolved = parseSource(actual);
+      if (resolved?.provider !== "kodik") throw new Error("Invalid Kodik player");
+      const embed = new URL(resolved.url);
+      if (catalog) {
+        reported = kodikSelection(source.url, { season: catalog.season, episode: catalog.episode,
+          translation: { id: catalog.translation } });
+        if (catalog.episodes.length || catalog.translations.length) {
+          embed.searchParams.set("hide_selectors", "true");
+          events.kodikCatalog?.(catalog);
+        }
+      }
+      iframe.src = embed.href;
+    }).catch(() => {
+      if (closed) return;
+      if (url.searchParams.has("translation") || url.pathname === "/find-player" && url.searchParams.has("episode")) events.error();
+      else iframe.src = url.href;
+    });
     iframe.addEventListener("load", load);
     window.addEventListener("message", receive);
     const timer = window.setInterval(() => send("get_time"), 1000);
