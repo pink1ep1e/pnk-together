@@ -9,7 +9,7 @@ import { RoomAttendees } from "@/components/room-attendees";
 import { loginHref } from "@/lib/config";
 import { attachPlayer, type KodikCatalog, type Player } from "@/lib/player";
 import { kodikSelection, sameKodikTitle } from "@/lib/media-source.mjs";
-import { matchesSeek, nativeControlKind, nativePlaybackCommand, roomTime, shouldAlignKodik, type AccountPerson, type Playback, type PlaybackCommand, type RoomInfo, type RoomPerson } from "@/lib/room";
+import { matchesSeek, nativeControlKind, nativePlaybackCommand, parsePlaybackTime, roomTime, shouldAlignKodik, type AccountPerson, type Playback, type PlaybackCommand, type RoomInfo, type RoomPerson } from "@/lib/room";
 import { useRoom } from "./use-room";
 import { RoomChat } from "./room-chat";
 import { SeriesMenu } from "./series-menu";
@@ -55,6 +55,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const [mediaError, setMediaError] = useState(false);
   const [retry, setRetry] = useState(0);
   const [position, setPosition] = useState(0);
+  const [syncTime, setSyncTime] = useState("");
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
@@ -590,6 +591,18 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
             {!mediaError && advertising && <p className="room-notice" role="status">Пропускайте рекламу кнопкой в плеере, когда она становится доступна.</p>}
             {!mediaError && needActivation && !advertising && <p className="room-notice" role="status">Нажмите Play в плеере, чтобы разрешить запуск видео в этой вкладке.</p>}
           </div>
+          {provider === "kodik" && <form className="room-sync-time" onSubmit={(event) => {
+            event.preventDefault();
+            const state = latest.current;
+            const target = parsePlaybackTime(syncTime);
+            if (!state || target === null || !canControl) return;
+            const length = player.current?.duration() || 0;
+            void send("room:playback", { kind: "seek", position: length > 0 ? Math.min(target, length) : target, version: state.version });
+          }}>
+            <input aria-label="Время видео" placeholder="0:00" maxLength={14} autoComplete="off"
+              value={syncTime} onChange={(event) => setSyncTime(event.target.value)} />
+            <button type="submit" disabled={!canControl || parsePlaybackTime(syncTime) === null}>Перейти у всех</button>
+          </form>}
         </div>}
       </div>
       <aside className="room-sidebar" aria-label="Чат и настройки комнаты">

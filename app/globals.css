@@ -253,8 +253,13 @@ h1, h2, h3, p { margin: 0; }
 .room-notices { position: absolute; inset: 10px 105px auto 10px; display: flex; flex-wrap: wrap; gap: 5px; pointer-events: none; }
 .room-notice { padding: 6px 10px; border-radius: 9px; background: #171a22ed; font-size: 13px; }
 .room-notice a { pointer-events: auto; text-decoration: underline; color: #a8c9ff; }
-.room-embed-footer { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.room-embed-footer { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .room-embed-notices { display: grid; gap: 5px; }
+.room-sync-time { display: flex; gap: 5px; max-width: 100%; margin-inline-start: auto; }
+.room-sync-time :is(input, button) { min-height: 34px; padding: 5px 10px; border: 0; border-radius: 10px; color: var(--text); font-size: 13px; }
+.room-sync-time input { width: 78px; background: var(--field); font-variant-numeric: tabular-nums; }
+.room-sync-time input:focus { background: #272a32; outline: none; }
+.room-sync-time button { background: var(--blue); }
 
 .room-sidebar { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; height: max(360px, calc(100dvh - 98px)); }
 .room-attendees { display: flex; align-items: flex-end; gap: 10px; min-width: 0; }

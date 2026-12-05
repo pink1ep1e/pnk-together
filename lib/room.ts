@@ -60,3 +60,10 @@ export function shouldAlignKodik(state: RoomPlayback, gap: number, { started, in
   if (initial) return gap > 0.75;
   return playing && gap > 10 && sinceSeek >= 8000;
 }
+
+export function parsePlaybackTime(value: string) {
+  const text = value.trim();
+  if (!/^\d{1,6}(?::[0-5]\d){0,2}$/.test(text)) return null;
+  const seconds = text.split(":").reduce((total, part) => total * 60 + Number(part), 0);
+  return seconds <= 604800 ? seconds : null;
+}

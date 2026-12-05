@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { matchesSeek, nativeControlKind, nativePlaybackCommand, shouldAlignKodik } from "../lib/room.ts";
+import { matchesSeek, nativeControlKind, nativePlaybackCommand, parsePlaybackTime, shouldAlignKodik } from "../lib/room.ts";
 
 const paused = { playing: false, position: 0, changedAt: 1000, version: 3 };
 const playing = { ...paused, playing: true, position: 5, version: 4 };
@@ -56,4 +56,13 @@ test("Kodik still applies an explicit seek and restores saved position after the
   assert.equal(shouldAlignKodik(paused, 2, context), true);
   assert.equal(shouldAlignKodik(paused, 2, { ...context, started: false }), false);
   assert.equal(shouldAlignKodik(playing, 4, { ...context, explicit: false, initial: true, playing: true }), true);
+});
+
+test("manual playback time accepts seconds and timecodes", () => {
+  assert.equal(parsePlaybackTime("42"), 42);
+  assert.equal(parsePlaybackTime(" 10:05 "), 605);
+  assert.equal(parsePlaybackTime("1:02:03"), 3723);
+  assert.equal(parsePlaybackTime("0:65"), null);
+  assert.equal(parsePlaybackTime(""), null);
+  assert.equal(parsePlaybackTime("999999"), null);
 });
