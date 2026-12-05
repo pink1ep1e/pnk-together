@@ -14,7 +14,7 @@ const maxLength = 1000;
 function Emoji({ value }: { value: string }) {
   const code = Array.from(value, (character) => character.codePointAt(0)!.toString(16)).join("-");
   // eslint-disable-next-line @next/next/no-img-element
-  return <img className="chat-emoji" src={`/chat-emoji/${code}.webp`} alt={value} draggable={false} />;
+  return <img className="chat-emoji" src={`/chat-emoji-ios/${code}.webp`} alt={value} draggable={false} />;
 }
 
 function ChatText({ text, nativeEmoji }: { text: string; nativeEmoji: boolean }) {
@@ -22,8 +22,9 @@ function ChatText({ text, nativeEmoji }: { text: string; nativeEmoji: boolean })
   const parts = [];
   let start = 0;
   for (const { segment, index } of graphemes.segment(text)) {
-    if (!emojiSet.has(segment)) continue;
-    parts.push(text.slice(start, index), <Emoji key={index} value={segment} />);
+    const emoji = segment === "❤" ? "❤️" : segment;
+    if (!emojiSet.has(emoji)) continue;
+    parts.push(text.slice(start, index), <Emoji key={index} value={emoji} />);
     start = index + segment.length;
   }
   parts.push(text.slice(start));

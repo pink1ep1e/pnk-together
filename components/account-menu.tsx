@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import type { LinkedAccount } from "@/lib/account-link";
 import type { AccountPerson } from "@/lib/room";
 import { Avatar } from "./avatar";
@@ -14,9 +14,10 @@ export function AccountMenu({ user, identityOrigin }: { user: AccountPerson; ide
   const [notice, setNotice] = useState("");
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const returning = useRef(false);
+  const popup = useRef<Window | null>(null);
   const panelId = useId();
   const pathname = usePathname();
+  const router = useRouter();
   const switchAccount = new URLSearchParams({ mode: "add", next: pathname });
   const email = user.email ?? accounts.find(({ id }) => id === user.id)?.email;
   const otherAccounts = accounts.filter(({ id }) => id !== user.id);
@@ -25,7 +26,6 @@ export function AccountMenu({ user, identityOrigin }: { user: AccountPerson; ide
     const url = new URL(window.location.href);
     const state = url.searchParams.get("accountMenu");
     if (!state) return;
-    returning.current = true;
     if (state === "unavailable") setNotice("Не удалось связаться с PNK Mail. Попробуйте ещё раз.");
     url.searchParams.delete("accountMenu");
     window.history.replaceState(window.history.state, "", url);
@@ -33,21 +33,40 @@ export function AccountMenu({ user, identityOrigin }: { user: AccountPerson; ide
   }, []);
 
   useEffect(() => {
+    function finish(event: MessageEvent) {
+      if (event.origin !== window.location.origin || event.source !== popup.current || event.data?.type !== "together-account") return;
+      popup.current = null;
+      if (event.data.success === true) router.refresh();
+      else setNotice("Не удалось переключить аккаунт. Попробуйте ещё раз.");
+    }
+    async function checkSession() {
+      if (!popup.current) return;
+      try {
+        const response = await fetch("/api/auth/accounts", { cache: "no-store" });
+        const { userId } = await response.json() as { userId?: string };
+        if (userId && userId !== user.id) { popup.current = null; router.refresh(); }
+      } catch { /* The callback may still be in progress. */ }
+    }
+    window.addEventListener("message", finish);
+    window.addEventListener("focus", checkSession);
+    return () => {
+      window.removeEventListener("message", finish);
+      window.removeEventListener("focus", checkSession);
+    };
+  }, [router, user.id]);
+
+  useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
     void fetch("/api/auth/accounts", { signal: controller.signal }).then(async (res) => {
       if (!res.ok) return;
-      const data = await res.json() as { accounts: LinkedAccount[]; needsSync: boolean; linked?: boolean };
+      const data = await res.json() as { accounts: LinkedAccount[]; linked?: boolean };
       if (controller.signal.aborted) return;
       setAccounts(data.accounts);
       setLinked(Boolean(data.linked));
-      if (data.needsSync && !returning.current) {
-        window.location.assign(`/api/auth/accounts?${new URLSearchParams({ sync: "1", next: pathname })}`);
-      }
-      returning.current = false;
     }).catch(() => {});
     return () => controller.abort();
-  }, [open, pathname]);
+  }, [open, user.id]);
 
   useEffect(() => {
     if (!open) return;
@@ -67,6 +86,18 @@ export function AccountMenu({ user, identityOrigin }: { user: AccountPerson; ide
     };
   }, [open]);
 
+  function selectAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const target = `together-account-${crypto.randomUUID()}`;
+    const opened = window.open("about:blank", target, "popup,width=560,height=680");
+    if (!opened) { setNotice("Разрешите всплывающие окна для переключения аккаунта."); return; }
+    popup.current?.close();
+    popup.current = opened;
+    setNotice("");
+    event.currentTarget.target = target;
+    event.currentTarget.submit();
+  }
+
   return <div ref={container} className="account">
     <button ref={trigger} className="account-trigger" type="button" aria-label="Аккаунт" aria-expanded={open} aria-controls={panelId}
       onClick={() => setOpen((value) => !value)}>
@@ -81,9 +112,10 @@ export function AccountMenu({ user, identityOrigin }: { user: AccountPerson; ide
       </div>
       <div className="account-actions">
         {!!otherAccounts.length && <div className="account-list">
-          {otherAccounts.map((account) => <form action="/api/auth/accounts" method="post" key={account.id}>
+          {otherAccounts.map((account) => <form action="/api/auth/accounts" method="post" key={account.id} onSubmit={selectAccount}>
             <input type="hidden" name="next" value={pathname} />
             <input type="hidden" name="accountId" value={account.id} />
+            <input type="hidden" name="popup" value="1" />
             <button type="submit" className="account-action account-option">
               <Avatar person={account} identityOrigin={identityOrigin} />
               <span><strong>{account.name}</strong><small>{account.email}</small></span>

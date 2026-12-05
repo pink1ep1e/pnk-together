@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { appOrigin, callbackUrl, clientId, cookieOptions, idInternal, returnPath, ssoGuardAge, ssoGuardCookie } from "@/lib/config";
 import { db } from "@/lib/db.mjs";
-import { accountMenuUrl, mailLinkCookie } from "@/lib/mail-accounts";
+import { accountMenuUrl, accountPopupResult, mailLinkCookie } from "@/lib/mail-accounts";
 import { createSession, digest, getSession, sessionAge, sessionCookie } from "@/lib/session.mjs";
 
 export async function GET(req: NextRequest) {
@@ -9,14 +9,15 @@ export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get("code");
   const stateCookie = `together_oauth_${state}`;
   const value = /^[\w-]{43}$/.test(state) ? req.cookies.get(stateCookie)?.value : undefined;
-  let intent: { next: string; accountId?: string; linked: boolean } | null = null;
+  let intent: { next: string; accountId?: string; linked: boolean; popup?: boolean } | null = null;
   try {
     if (value?.startsWith("{")) intent = JSON.parse(value);
   } catch {
     return NextResponse.redirect(new URL("/?auth=failed", appOrigin));
   }
   const next = intent?.next ?? value;
-  const failure = NextResponse.redirect(intent?.linked ? accountMenuUrl(intent.next, "unavailable") : new URL("/?auth=failed", appOrigin));
+  const failure = intent?.popup ? accountPopupResult(false)
+    : NextResponse.redirect(intent?.linked ? accountMenuUrl(intent.next, "unavailable") : new URL("/?auth=failed", appOrigin));
   if (!next) return failure;
   failure.cookies.set(stateCookie, "", { ...cookieOptions, maxAge: 0 });
   if (intent?.linked) failure.cookies.set(mailLinkCookie(state), "", { ...cookieOptions, maxAge: 0 });
@@ -78,7 +79,7 @@ export async function GET(req: NextRequest) {
     }
     if (previous) await db.session.deleteMany({ where: { hash: digest(previous) } });
     const add = intent?.linked && !intent.accountId;
-    const res = NextResponse.redirect(add
+    const res = intent?.popup ? accountPopupResult(true) : NextResponse.redirect(add
       ? new URL(`/api/auth/accounts?${new URLSearchParams({ sync: "1", next: returnPath(next) })}`, appOrigin)
       : intent?.linked ? accountMenuUrl(next) : new URL(returnPath(next), appOrigin));
     if (intent?.linked) res.cookies.set(mailLinkCookie(state), "", { ...cookieOptions, maxAge: 0 });

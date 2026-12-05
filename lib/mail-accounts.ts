@@ -21,10 +21,25 @@ export function accountMenuUrl(next: string, notice?: string) {
   return url;
 }
 
+export function accountPopupResult(success: boolean) {
+  const nonce = randomBytes(18).toString("base64");
+  return new NextResponse(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>PNK Together</title>
+<p>${success ? "Аккаунт переключён. Можно закрыть это окно." : "Не удалось переключить аккаунт. Можно закрыть это окно."}</p>
+<script nonce="${nonce}">if(window.opener){window.opener.postMessage({type:"together-account",success:${success}},location.origin);window.close()}</script></html>`, {
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; frame-ancestors 'none'`,
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+    },
+  });
+}
+
 export function mailRedirect(
   action: { kind: "sync" | "add" } | { kind: "switch"; accountId: string } | { kind: "logout"; accountIds: string[] },
   path: string,
   hash: string,
+  popup = false,
 ) {
   if (!accountLinkEnabled()) return NextResponse.redirect(accountMenuUrl(path, "unavailable"), 303);
   const state = randomBytes(32).toString("base64url");
@@ -34,10 +49,10 @@ export function mailRedirect(
   res.headers.set("Cache-Control", "no-store");
   res.headers.set("Referrer-Policy", "no-referrer");
   const maxAge = action.kind === "add" ? 20 * 60 : 120;
-  res.cookies.set(mailLinkCookie(state), JSON.stringify({ next: returnPath(path), hash, kind: action.kind }), { ...cookieOptions, maxAge });
+  res.cookies.set(mailLinkCookie(state), JSON.stringify({ next: returnPath(path), hash, kind: action.kind, popup }), { ...cookieOptions, maxAge });
   if (action.kind === "switch" || action.kind === "add") {
     res.cookies.set(`together_oauth_${state}`, JSON.stringify({
-      next: returnPath(path), accountId: action.kind === "switch" ? action.accountId : undefined, linked: true,
+      next: returnPath(path), accountId: action.kind === "switch" ? action.accountId : undefined, linked: true, popup,
     }), { ...cookieOptions, maxAge });
   }
   return res;

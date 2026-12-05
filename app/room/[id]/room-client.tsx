@@ -22,7 +22,7 @@ function formatTime(seconds: number) {
 }
 
 export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; user: AccountPerson; identityOrigin: string }) {
-  const { playback, latest, messages, people, status, error, send, sharePosition, clock, epoch } = useRoom(room.id);
+  const { playback, latest, messages, people, status, error, send, sharePosition, clock, epoch } = useRoom(room.id, user.id);
   const owner = !user.isGuest && room.ownerId === user.id;
   const profile = { ...user, name: people.find(({ id }) => id === user.id)?.name ?? user.name };
   const { provider, url } = playback?.source ?? room.source;
@@ -48,6 +48,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const anchoringAfterAd = useRef(false);
   const volumeRef = useRef(1);
   const [ready, setReady] = useState(false);
+  const [kodikStartPressed, setKodikStartPressed] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [offerLocalStart, setOfferLocalStart] = useState(false);
   const [advertisingBreaks, setAdvertisingBreaks] = useState(0);
@@ -76,6 +77,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const expectedSeek = useRef(0);
   const pendingSeek = useRef<{ position: number; sourceUrl: string } | null>(null);
   const nativeRequest = useRef<Promise<boolean> | null>(null);
+  const prerollStarted = useRef(false);
   const nativeInFlight = useRef<PlaybackCommand | undefined>(undefined);
   const nativeIntent = useRef<{ kind: PlaybackCommand["kind"]; version: number; resumeAt?: number } | null>(null);
   const ended = useRef<() => void>(() => {});
@@ -128,6 +130,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     const kodikFrame = frameSource.provider === "kodik";
     let active = true;
     setReady(false);
+    setKodikStartPressed(false);
     setBlocked(false);
     setMediaError(false);
     setAdvertising(false);
@@ -148,6 +151,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     nativeReplies.current = {};
     pendingSeek.current = null;
     nativeRequest.current = null;
+    prerollStarted.current = false;
     nativeInFlight.current = undefined;
     nativeIntent.current = null;
     switchingFrame.current = false;
@@ -203,6 +207,12 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
         if (value === "playing") delete nativeReplies.current.paused;
         if (mode.current === "playing" || mode.current === "paused") contentMode.current = mode.current;
         if (value !== "seeked") setAdvertising(value === "advertising" || value === "ad-pending");
+        if (rutubeFrame && state && !state.playing && !contentStarted.current && !prerollStarted.current
+          && (value === "advertising" || value === "ad-pending")) {
+          // RUTUBE can enter preroll before reporting the user's Play.
+          prerollStarted.current = true;
+          void send("room:playback", { kind: "play", position: state.position, version: state.version });
+        }
         if (value === "advertising" || adEnded) adChanged.current(value, ad?.preroll);
         if (adEnded || value === "playing") {
           contentStarted.current = true;
@@ -220,7 +230,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
       error() { if (active) { clearTimeout(timer); setMediaError(true); } },
     });
     return () => { active = false; clearTimeout(timer); player.current = null; cleanup(); };
-  }, [frameSource, latest, owner, retry]);
+  }, [frameSource, latest, retry, send]);
 
   const playLocal = useCallback((adapter: Player) => {
     const handleError = (reason: unknown) => {
@@ -531,6 +541,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const seekTime = Math.min(displayTime, duration || 1);
   const canControl = ready && online && !!playback && !mediaError;
   const showPlay = ready && !mediaError && (needActivation || (canControl && !playing));
+  const showKodikStart = provider === "kodik" && canControl && !playing && !contentStarted.current && !kodikStartPressed;
   function viewingStatus(person: RoomPerson) {
     const watching = person.watching;
     if (!watching || watching.sourceUrl !== url || Date.now() + clock.current - watching.updatedAt > 7000) {
@@ -567,6 +578,16 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
         </div>}
         <div className="player" ref={fullscreen}>
           <div className="player-mount" ref={mount} />
+          {showKodikStart && <button className="player-kodik-start" type="button" aria-label="Смотреть вместе" onClick={() => {
+            const state = latest.current;
+            const adapter = player.current;
+            if (!state || !adapter) return;
+            setKodikStartPressed(true);
+            nativeReplies.current.playing = Date.now() + 1800;
+            playLocal(adapter);
+            void send("room:playback", { kind: "play", position: state.position, version: state.version })
+              .then((ok) => { if (!ok) setKodikStartPressed(false); });
+          }} />}
           {!embedded && <>
             {(!ready || mediaError) && <div className="player-placeholder">
               <Icon name="Play" size={30} />

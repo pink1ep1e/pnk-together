@@ -9,7 +9,7 @@ function mergeMessages(existing: ChatMessage[], incoming: ChatMessage[]) {
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)).slice(-100);
 }
 
-export function useRoom(roomId: string) {
+export function useRoom(roomId: string, userId: string) {
   const conn = useRef<Socket | null>(null);
   const clock = useRef(0);
   const [epoch, setEpoch] = useState(0);
@@ -19,6 +19,41 @@ export function useRoom(roomId: string) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [status, setStatus] = useState<"connecting" | "online" | "offline" | "expired" | "room-expired">("connecting");
   const [error, setError] = useState("");
+  const notifyMessage = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    let audio: AudioContext | undefined;
+    let lastSound = -Infinity;
+    const activate = () => {
+      try {
+        audio ??= new AudioContext();
+        if (audio.state === "suspended") void audio.resume().catch(() => {});
+      } catch { /* Audio may be disabled in the browser. */ }
+    };
+    document.addEventListener("pointerdown", activate);
+    document.addEventListener("keydown", activate);
+    notifyMessage.current = () => {
+      if (audio?.state !== "running" || audio.currentTime - lastSound < 0.1) return;
+      const start = audio.currentTime;
+      lastSound = start;
+      const tone = audio.createOscillator();
+      const envelope = audio.createGain();
+      tone.frequency.setValueAtTime(190, start);
+      tone.frequency.exponentialRampToValueAtTime(105, start + 0.09);
+      envelope.gain.setValueAtTime(0.001, start);
+      envelope.gain.exponentialRampToValueAtTime(0.15, start + 0.012);
+      envelope.gain.exponentialRampToValueAtTime(0.001, start + 0.115);
+      tone.connect(envelope).connect(audio.destination);
+      tone.start();
+      tone.stop(start + 0.12);
+    };
+    return () => {
+      notifyMessage.current = () => {};
+      document.removeEventListener("pointerdown", activate);
+      document.removeEventListener("keydown", activate);
+      if (audio) void audio.close().catch(() => {});
+    };
+  }, []);
 
   const apply = useCallback((update: RoomPlayback) => {
     if (latest.current && update.version <= latest.current.version) return;
@@ -83,7 +118,10 @@ export function useRoom(roomId: string) {
       setPeople((members) => members.map((person) => person.id === id && (person.watching?.updatedAt ?? 0) <= watching.updatedAt
         ? { ...person, watching } : person));
     });
-    socket.on("room:message", (item: ChatMessage) => setMessages((old) => mergeMessages(old, [item])));
+    socket.on("room:message", (item: ChatMessage) => {
+      setMessages((old) => mergeMessages(old, [item]));
+      if (item.author.id !== userId) notifyMessage.current();
+    });
     const leave = () => socket.disconnect();
     const restore = (event: PageTransitionEvent) => { if (event.persisted) socket.connect(); };
     window.addEventListener("pagehide", leave);
@@ -98,7 +136,7 @@ export function useRoom(roomId: string) {
       socket.disconnect();
       conn.current = null;
     };
-  }, [roomId, apply]);
+  }, [roomId, userId, apply]);
 
   const send = useCallback(async (event: string, input: PlaybackCommand | EpisodeCommand | MessageCommand | GuestNameCommand | string) => {
     const socket = conn.current;

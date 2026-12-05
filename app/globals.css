@@ -236,6 +236,7 @@ h1, h2, h3, p { margin: 0; }
 .player .player-start { min-width: 76px; min-height: 76px; z-index: 1; border-radius: 50%; background: #11141c; box-shadow: 0 5px 20px #0005; }
 .player .player-start:hover { background: #242a36; }
 .player-start svg { margin-left: 4px; }
+.player-kodik-start { position: absolute; z-index: 1; width: min(112px, 30%); aspect-ratio: 1; border: 0; border-radius: 20px; background: transparent; }
 .room-controls { position: absolute; inset: auto 0 0; padding: 10px 12px 5px; background: linear-gradient(transparent, #050608ed); }
 .room-controls input { height: 32px; min-width: 0; margin: 0; accent-color: #478cff; cursor: pointer; }
 .room-seek { appearance: none; display: block; width: 100%; background: transparent; }
