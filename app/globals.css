@@ -191,7 +191,7 @@ h1, h2, h3, p { margin: 0; }
 .media-results button[aria-pressed="true"]:not(:disabled):hover { background: #005ae4; }
 .media-results .media-title, .media-results .media-video { align-items: center; gap: 10px; }
 .media-results .media-title { grid-template-columns: 46px minmax(0, 1fr) 16px; }
-.media-results .media-video { grid-template-columns: 36px minmax(0, 1fr); }
+.media-results .media-video { grid-template-columns: 36px minmax(0, 1fr) 16px; }
 .media-video-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--field); color: #83b4ff; }
 .media-title > svg { color: #83b4ff; }
 .media-title strong, .media-title small, .media-video strong, .media-video small, .media-film-heading small { display: block; }
