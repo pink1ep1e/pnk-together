@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addWatchRange, finishedWatching, mediaInfo, watchDay, watchDescriptor, watchingStreak, watchSeconds } from "../lib/social.mjs";
+import { viewingAchievements } from "../lib/achievements.ts";
+import { addWatchRange, finishedWatching, mediaInfo, roomMediaTitle, watchDay, watchDescriptor, watchingStreak, watchSeconds } from "../lib/social.mjs";
 
 test("viewing streaks use calendar days in Moscow", () => {
   const today = watchDay(new Date("2026-12-05T22:00:00Z"));
@@ -54,4 +55,19 @@ test("a pasted RUTUBE link uses the episode name from the provider", async (t) =
   const description = watchDescriptor({ source, ...await mediaInfo(source) });
   assert.equal(description.kind, "episode");
   assert.equal(description.episode, 1);
+});
+
+test("room listings use the current media title and ignore an old custom name", () => {
+  const room = { title: "Старое название комнаты", mediaTitle: "Новый фильм", source: { provider: "rutube" } };
+  assert.equal(roomMediaTitle(room), "Новый фильм");
+  assert.equal(roomMediaTitle({ ...room, mediaTitle: null }), "Видео без названия");
+  assert.equal(roomMediaTitle({ source: { provider: "file", url: "https://example.com/Film%20name.webm" } }), "Film name");
+});
+
+test("the profile awards time, streaks and completed titles independently", () => {
+  const episode = { key: "anime:42897:1:1", kind: "episode", seriesKey: "anime:42897", season: 1, episode: 1 };
+  const earned = viewingAchievements(3600, 3, [episode]).filter((award) => award.earned);
+  assert.deepEqual(earned.map(({ id }) => id), ["first-watch", "hour", "three-days", "first-episode"]);
+  const season = Array.from({ length: 13 }, (_, index) => ({ ...episode, key: String(index + 1), episode: index + 1 }));
+  assert.equal(viewingAchievements(0, 0, season).find(({ id }) => id === "horimiya").earned, true);
 });

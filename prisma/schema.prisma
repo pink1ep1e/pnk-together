@@ -81,6 +81,7 @@ model WatchProgress {
   key String
   title String
   kind String
+  sourceUrl String?
   seriesKey String?
   season Int?
   episode Int?

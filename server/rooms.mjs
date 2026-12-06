@@ -4,7 +4,7 @@ import { getKodikCatalog, resolveKodikEmbed } from "../lib/kodik-embed.mjs";
 import { partnerEmbedUrl } from "../lib/partner-embeds.mjs";
 import { roomExpiresAt } from "../lib/room-lifetime.mjs";
 import { getSession, sessionCookie } from "../lib/session.mjs";
-import { friendPair, mediaInfo, validProfileId } from "../lib/social.mjs";
+import { friendPair, mediaInfo, roomMediaTitle, validProfileId } from "../lib/social.mjs";
 import { saveWatchSample } from "./watch-stats.mjs";
 
 function playback(room) {
@@ -164,9 +164,9 @@ export function bindRooms(io) {
         db.roomBan.findUnique({ where: { roomId_userId: { roomId, userId } } }),
       ]);
       if (!friendship?.acceptedAt || ban) return { error: "Приглашение для этого участника недоступно." };
-      const room = await db.room.findUniqueOrThrow({ where: { id: roomId }, select: { title: true } });
+      const room = await db.room.findUniqueOrThrow({ where: { id: roomId }, select: { source: true, mediaTitle: true } });
       await db.roomInvite.upsert({ where: { roomId_userId: { roomId, userId } }, create: { roomId, userId }, update: { createdAt: new Date() } });
-      io.to(`user:${userId}`).emit("room:invitation", { roomId, title: room.title, from: user.name });
+      io.to(`user:${userId}`).emit("room:invitation", { roomId, title: roomMediaTitle(room), from: user.name });
       return {};
     });
     handle("room:guest-name", async (input) => {

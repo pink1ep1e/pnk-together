@@ -22,8 +22,8 @@ export async function saveWatchSample(userId, roomId, sample, previous, now) {
     const watchedRanges = addWatchRange(record?.watchedRanges ?? [], previous.position, sample.position);
     const completedAt = record?.completedAt ?? (finishedWatching(watchedRanges, duration ?? record?.duration) ? at : null);
     await tx.watchProgress.upsert({ where,
-      create: { userId, ...media, seconds, duration, watchedRanges, completedAt },
-      update: { title: media.title, seconds: { increment: seconds }, duration, watchedRanges, completedAt },
+      create: { userId, ...media, sourceUrl: sample.sourceUrl, seconds, duration, watchedRanges, completedAt },
+      update: { title: media.title, sourceUrl: sample.sourceUrl, seconds: { increment: seconds }, duration, watchedRanges, completedAt },
     });
     await tx.watchDay.upsert({ where: { userId_day: { userId, day } },
       create: { userId, day, seconds }, update: { seconds: { increment: seconds } } });
