@@ -243,7 +243,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
           prerollStarted.current = true;
           void send("room:playback", { kind: "play", position: state.position, version: state.version });
         }
-        if (value === "advertising" || adEnded) adChanged.current(value, ad?.preroll);
+        if ((value === "advertising" && !ad?.postroll) || adEnded) adChanged.current(value, ad?.preroll);
         if (adEnded || value === "playing") {
           contentStarted.current = true;
           setBlocked(false);

@@ -27,6 +27,8 @@ test("watch time rounds jitter and excludes pauses, ads and seeks", () => {
 test("finishing an episode allows gaps from ad resync while requiring substantial coverage and the ending", () => {
   assert.equal(finishedWatching([[1, 15], [35, 49], [51, 56], [65, 189]], 193), true);
   assert.equal(finishedWatching([[1, 14], [35, 49], [52, 56], [66, 120], [128, 189]], 193), true);
+  assert.equal(finishedWatching([[0.5, 14.3], [20.6, 47.7], [61.5, 111.4], [120.8, 166.2], [169.3, 174.1], [181, 185.5]], 193), true);
+  assert.equal(finishedWatching([[0.8, 14.1], [35.4, 49.2], [51.5, 56], [65.4, 120], [127.4, 167.8], [169.2, 178.3], [181.1, 190.2]], 193), true);
   assert.equal(finishedWatching([[0, 174]], 193), false);
   assert.equal(finishedWatching([[0, 10], [185, 193]], 193), false);
 });

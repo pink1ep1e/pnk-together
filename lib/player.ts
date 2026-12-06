@@ -37,7 +37,7 @@ type Events = {
   ready(player: Player): void;
   status(
     state: ContentState | "buffering" | "ended" | "seeked" | "ad-pending" | "advertising" | "ad-ended",
-    ad?: { preroll?: boolean; contentState?: ContentState },
+    ad?: { preroll?: boolean; postroll?: boolean; contentState?: ContentState },
   ): void;
   blocked(): void;
   error(): void;
@@ -255,7 +255,9 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
           rollActive = adStarted;
           adClock = undefined;
           if (!advertising) {
-            events.status("advertising", { preroll: String(data?.aformat ?? data?.type ?? "").startsWith("preroll") });
+            const format = String(data?.aformat ?? data?.type ?? "");
+            events.status("advertising", { preroll: format.startsWith("preroll"),
+              ...(format.startsWith("postroll") ? { postroll: true } : {}) });
           }
           advertising = true;
         } else if (type === "player:changeState") {
