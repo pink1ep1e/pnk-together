@@ -30,6 +30,7 @@ test("finishing an episode allows gaps from ad resync while requiring substantia
   assert.equal(finishedWatching([[0.5, 14.3], [20.6, 47.7], [61.5, 111.4], [120.8, 166.2], [169.3, 174.1], [181, 185.5]], 193), true);
   assert.equal(finishedWatching([[0.8, 14.1], [35.4, 49.2], [51.5, 56], [65.4, 120], [127.4, 167.8], [169.2, 178.3], [181.1, 190.2]], 193), true);
   assert.equal(finishedWatching([[0.8, 14.1], [35.4, 49.2], [51.5, 56], [65.4, 120], [127.4, 167.8], [169, 173.8], [176.2, 180.8], [181.3, 185.6]], 193), true);
+  assert.equal(finishedWatching([[0.77, 14.07], [35.37, 49.21], [51.5, 56.02], [65.45, 119.96], [127.37, 167.8], [170.13, 174.39], [181.61, 185.85]], 193), true);
   assert.equal(finishedWatching([[0, 174]], 193), false);
   assert.equal(finishedWatching([[0, 10], [185, 193]], 193), false);
 });

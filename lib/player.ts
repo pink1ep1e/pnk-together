@@ -285,7 +285,7 @@ export function attachPlayer(source: Source, mount: HTMLElement, events: Events)
         }
         if (type === "player:playStart" && (advertising || adPending)) reportContent("playing");
         if (type === "player:playComplete" && !advertising && !adPending
-          && (duration <= 0 || time >= duration - 3)) events.status("ended");
+          && duration > 0 && time >= duration - 3) events.status("ended");
         if (type === "player:error") events.error();
       } catch { /* An embed can send unrelated messages. */ }
     }
