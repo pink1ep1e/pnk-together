@@ -45,7 +45,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   const catchUpPending = useRef(false);
   const rutubeSeekUntil = useRef(0);
   const syncNow = useRef<() => void>(() => {});
-  const adStart = useRef<Playback | null>(null);
+  const adStart = useRef<(Playback & { sourceUrl: string }) | null>(null);
   const anchoringAfterAd = useRef(false);
   const volumeRef = useRef(1);
   const [ready, setReady] = useState(false);
@@ -106,27 +106,28 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
   };
 
   adChanged.current = (value, preroll) => {
-    if (!owner) return;
     const state = latest.current;
+    if (state?.source.provider !== "rutube") return;
     if (value === "advertising") {
-      if (state && !adStart.current) {
+      if (!adStart.current) {
         const time = player.current?.time();
         const expected = roomTime(state, Date.now() + clock.current);
-        const position = !preroll && time != null && Number.isFinite(time)
-          ? Math.max(state.position, Math.min(time, expected))
+        const position = time != null && Number.isFinite(time) && (!preroll || time >= state.position - 5)
+          ? Math.max(0, Math.min(time, expected))
           : state.position;
-        adStart.current = { ...state, position };
+        adStart.current = { ...state, position, sourceUrl: state.source.url };
       }
       return;
     }
 
     const before = adStart.current;
     adStart.current = null;
-    // Let both browsers start their ads independently, then restart the room's
-    // content clock at the host's position unless a newer control took over.
-    if (!before || !state?.playing || state.version !== before.version + (before.playing ? 0 : 1)) return;
+    if (!before || !state.playing || state.source.url !== before.sourceUrl) return;
+    const samePlayback = state.version === before.version + (before.playing ? 0 : 1)
+      || (state.adResume && state.version === before.version + 1);
+    if (!samePlayback || (!owner && roomTime(state, Date.now() + clock.current) - before.position <= 5)) return;
     anchoringAfterAd.current = true;
-    void send("room:playback", { kind: "seek", position: before.position, version: state.version })
+    void send("room:playback", { kind: "seek", position: before.position, version: state.version, adResume: true })
       .finally(() => { anchoringAfterAd.current = false; });
   };
 
@@ -199,8 +200,9 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
           const pause = kodikPauseSync.current;
           const restoringPause = kodikFrame && pause?.version === state.version && Date.now() < pause.until;
           if (kodikFrame && pause?.version === state.version && value === "paused") pause.acknowledged = true;
-          const expectedRutubePause = rutubeFrame && value === "paused" && state.playing && Date.now() < rutubeSeekUntil.current;
-          const expected = restoringPause || expectedRutubePause || (Date.now() < (nativeReplies.current[value] ?? 0)
+          const expectedRutubeControl = rutubeFrame && (value === "seeked" || value === "paused")
+            && state.playing && Date.now() < rutubeSeekUntil.current;
+          const expected = restoringPause || expectedRutubeControl || (Date.now() < (nativeReplies.current[value] ?? 0)
             && (value !== "seeked" || rutubeFrame || matchesSeek(position, expectedSeek.current)));
           if (value !== "seeked" || expected) delete nativeReplies.current[value];
           const kind = nativeControlKind(state, value, contentMode.current, expected, contentStarted.current);

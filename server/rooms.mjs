@@ -296,6 +296,7 @@ export function bindRooms(io) {
         return { playback: playback(latest) };
       }
       const next = { ...playback({ ...data, source: current.source }), change: input.kind,
+        ...(input.kind === "seek" && input.adResume === true && current.source.provider === "rutube" ? { adResume: true } : {}),
         ...(input.kind === "seek" && current.source.provider === "kodik" ? { seekedBy: socket.id } : {}) };
       channel.emit("room:playback", next);
       return { playback: next };
