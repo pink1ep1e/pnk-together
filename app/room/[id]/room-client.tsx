@@ -112,10 +112,10 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
       if (!adStart.current) {
         const time = player.current?.time();
         const duration = player.current?.duration() ?? 0;
-        if (time != null && duration > 0 && time >= duration - 2) return;
+        if (duration > 0 && Math.max(time ?? 0, state.position) >= duration - 3) return;
         const expected = roomTime(state, Date.now() + clock.current);
         const position = time != null && Number.isFinite(time) && (!preroll || time >= state.position - 5)
-          ? Math.max(0, Math.min(time, expected))
+          ? Math.max(state.position - 5, 0, Math.min(time, expected))
           : state.position;
         adStart.current = { ...state, position, sourceUrl: state.source.url };
       }
