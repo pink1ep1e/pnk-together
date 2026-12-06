@@ -111,6 +111,8 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
     if (value === "advertising") {
       if (!adStart.current) {
         const time = player.current?.time();
+        const duration = player.current?.duration() ?? 0;
+        if (time != null && duration > 0 && time >= duration - 2) return;
         const expected = roomTime(state, Date.now() + clock.current);
         const position = time != null && Number.isFinite(time) && (!preroll || time >= state.position - 5)
           ? Math.max(0, Math.min(time, expected))
@@ -122,12 +124,14 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
 
     const before = adStart.current;
     adStart.current = null;
-    if (!before || !state.playing || state.source.url !== before.sourceUrl) return;
-    const samePlayback = state.version === before.version + (before.playing ? 0 : 1)
-      || (state.adResume && state.version === before.version + 1);
-    if (!samePlayback || (!owner && roomTime(state, Date.now() + clock.current) - before.position <= 5)) return;
+    if (!before || state.source.url !== before.sourceUrl) return;
+    const samePlayback = state.playing && (state.version === before.version + (before.playing ? 0 : 1)
+      || (state.adResume && state.version === before.version + 1));
+    const finishAfterAd = !owner && before.playing && state.change === "ended" && state.version <= before.version + 3
+      && state.position - before.position > 4;
+    if (!finishAfterAd && (!samePlayback || (!owner && roomTime(state, Date.now() + clock.current) - before.position <= 5))) return;
     anchoringAfterAd.current = true;
-    void send("room:playback", { kind: "seek", position: before.position, version: state.version, adResume: true })
+    void send("room:playback", { kind: finishAfterAd ? "play" : "seek", position: before.position, version: state.version, adResume: true })
       .finally(() => { anchoringAfterAd.current = false; });
   };
 
@@ -250,7 +254,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
           queueMicrotask(() => { if (active) syncNow.current(); });
         }
         if (adEnded && rutubeFrame) setAdvertisingBreaks((count) => count + 1);
-        if (value === "ended" && (!embeddedFrame || kodikFrame)) ended.current();
+        if (value === "ended" && (!embeddedFrame || kodikFrame || rutubeFrame)) ended.current();
       },
       blocked() { if (active) setBlocked(true); },
       error() { if (active) { clearTimeout(timer); setMediaError(true); } },
