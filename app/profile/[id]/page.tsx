@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { notFound, redirect } from "next/navigation";
 import Image from "next/image";
 import { Avatar } from "@/components/avatar";
@@ -7,30 +6,17 @@ import { Icon } from "@/components/icon";
 import { currentUser } from "@/lib/auth";
 import { idOrigin, loginHref } from "@/lib/config";
 import { db } from "@/lib/db.mjs";
-import { viewingAchievements, type Achievement } from "@/lib/achievements";
-import { parseSource } from "@/lib/media";
+import type { Achievement } from "@/lib/achievements";
 import { roomExpiresAt } from "@/lib/room-lifetime.mjs";
-import { roomMediaTitle, validProfileId, watchDay, watchingStreak } from "@/lib/social.mjs";
+import { roomMediaTitle, validProfileId } from "@/lib/social.mjs";
 import { friendshipAction } from "./actions";
 import { WatchHistory } from "./history";
+import { profileViewing } from "./viewing";
 
 export const metadata = { title: "Профиль · Together", robots: "noindex, nofollow" };
 const personSelect = { id: true, name: true } as const;
 const profilePath = (id: string) => `/profile/${encodeURIComponent(id)}`;
 const registrationDate = new Intl.DateTimeFormat("ru", { dateStyle: "long", timeZone: "Europe/Moscow" });
-const timeLabel = (seconds: number) => seconds >= 3600 ? `${Math.floor(seconds / 3600)} ч ${Math.floor(seconds % 3600 / 60)} мин`
-  : seconds >= 60 || seconds === 0 ? `${Math.floor(seconds / 60)} мин` : `${seconds} с`;
-
-function historySource(item: { key: string; sourceUrl: string | null }, own: boolean) {
-  const anime = item.key.match(/^anime:(\d+):(\d+):(\d+)$/);
-  const legacy = anime ? `https://kodikplayer.com/find-player?shikimoriID=${anime[1]}&season=${anime[2]}&episode=${anime[3]}` : item.key;
-  const source = parseSource(item.sourceUrl || legacy);
-  if (!source || own) return source;
-  if (source.provider === "file" || source.provider === "peertube") return null;
-  if (source.provider === "rutube" && new URL(source.url).searchParams.has("p")) return null;
-  if (source.provider === "vk" && new URL(source.url).searchParams.has("hash")) return null;
-  return source;
-}
 
 function FriendAction({ id, action, children }: { id: string; action: "request" | "accept" | "remove"; children: string }) {
   return <form action={friendshipAction}>
@@ -58,12 +44,8 @@ export default async function ProfilePage({ params, searchParams }: {
   const own = viewer.id === id;
   const request = friendNickname ?? q;
   const query = typeof request === "string" ? request.trim().slice(0, 40) : "";
-  const [days, history, completed, links, ownedRooms, invitations, candidates] = await Promise.all([
-    db.watchDay.findMany({ where: { userId: id }, orderBy: { day: "asc" }, select: { day: true, seconds: true } }),
-    db.watchProgress.findMany({ where: { userId: id }, orderBy: { updatedAt: "desc" }, take: 30,
-      select: { key: true, title: true, sourceUrl: true, season: true, episode: true, seconds: true, completedAt: true } }),
-    db.watchProgress.findMany({ where: { userId: id, completedAt: { not: null } },
-      select: { key: true, kind: true, seriesKey: true, season: true, episode: true } }),
+  const [viewing, links, ownedRooms, invitations, candidates] = await Promise.all([
+    profileViewing(id, own),
     db.friendship.findMany({ where: { OR: [{ firstId: id }, { secondId: id }] },
       include: { first: { select: personSelect }, second: { select: personSelect } } }),
     own ? db.room.findMany({ where: { ownerId: id }, orderBy: { createdAt: "desc" }, take: 40 }) : [],
@@ -83,22 +65,7 @@ export default async function ProfilePage({ params, searchParams }: {
     include: { owner: { select: personSelect } }, orderBy: { createdAt: "desc" }, take: 40,
   }) : [];
   const blocked = own ? [] : await db.roomBan.findMany({ where: { userId: viewer.id, roomId: { in: rooms.map(({ id }) => id) } }, select: { roomId: true } });
-  const seconds = days.reduce((total, day) => total + day.seconds, 0);
-  const { current, longest } = watchingStreak(days.map(({ day }) => day), watchDay(new Date()));
-  const movies = completed.filter((item) => item.kind === "movie").length;
-  const episodes = completed.filter((item) => item.kind === "episode").length;
-  const videos = completed.filter((item) => item.kind === "video").length;
-  const awards = viewingAchievements(seconds, longest, completed).sort((a, b) => Number(b.earned) - Number(a.earned));
-  const historyItems = history.map((item) => ({
-    key: createHash("sha256").update(item.key).digest("base64url"),
-    title: /^https?:\/\//i.test(item.title) ? "Видео без названия" : item.title,
-    source: historySource(item, own),
-    details: [
-      ...(item.episode !== null ? [`Сезон ${item.season ?? 1}`, `Серия ${item.episode}`] : []),
-      item.completedAt ? "Просмотрено" : "В процессе",
-      timeLabel(item.seconds),
-    ].join(" · "),
-  }));
+  const { time, movies, episodes, videos, current, longest, awards, historyItems } = viewing;
   return <>
     <Header user={viewer} identityOrigin={idOrigin} profile />
     <main className="wrap profile-layout" id="main">
@@ -113,7 +80,7 @@ export default async function ProfilePage({ params, searchParams }: {
         </div>}
       </header>
       <section className="profile-stats" aria-label="Статистика просмотра">
-        {[[timeLabel(seconds), "Время просмотра"], [movies, "Фильмы"], [episodes, "Серии"], [videos, "Видео"],
+        {[[time, "Время просмотра"], [movies, "Фильмы"], [episodes, "Серии"], [videos, "Видео"],
           [`${current} / ${longest}`, "Дней подряд · текущая / рекорд"]].map(([value, name]) =>
           <div className="profile-card" key={name}><strong>{value}</strong><span>{name}</span></div>)}
       </section>
