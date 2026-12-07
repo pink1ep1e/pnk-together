@@ -28,8 +28,12 @@ function FriendAction({ id, action, children }: { id: string; action: "request" 
 
 function AchievementCards({ awards }: { awards: Achievement[] }) {
   return <ul className="profile-awards">{awards.map((award) => <li key={award.id} data-earned={award.earned}>
-    <Image className="achievement-art" src={`/achievement-art/${award.art}.webp`} width={92} height={92} unoptimized alt="" />
-    <div><strong>{award.title}</strong><small>{award.goal}</small>{award.earned && <span className="achievement-earned">Получено</span>}</div>
+    <span className="achievement-medal">
+      <Image className="achievement-art" src={`/achievement-art/${award.art}.webp`} width={48} height={48} unoptimized alt="" />
+      {award.earned && <i className="achievement-earned" aria-hidden="true">✓</i>}
+    </span>
+    <strong>{award.title}</strong><small>{award.goal}</small>
+    {award.earned && <span className="visually-hidden">Получено</span>}
   </li>)}</ul>;
 }
 
@@ -84,11 +88,13 @@ export default async function ProfilePage({ params, searchParams }: {
           [`${current} / ${longest}`, "Дней подряд · текущая / рекорд"]].map(([value, name]) =>
           <div className="profile-card" key={name}><strong>{value}</strong><span>{name}</span></div>)}
       </section>
-      <section className="profile-card">
-        <h2>Достижения <span>{awards.filter((award) => award.earned).length} из {awards.length}</span></h2>
+      <section className="profile-card profile-achievements">
+        <div className="achievements-heading">
+          <h2>Достижения</h2><span>{awards.filter((award) => award.earned).length} из {awards.length}</span>
+        </div>
         <AchievementCards awards={awards.slice(0, 6)} />
         <details className="profile-more-awards">
-          <summary>Все достижения</summary>
+          <summary>Остальные достижения</summary>
           <AchievementCards awards={awards.slice(6)} />
         </details>
       </section>

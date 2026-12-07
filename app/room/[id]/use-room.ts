@@ -25,6 +25,9 @@ export function useRoom(roomId: string, userId: string) {
 
   useEffect(() => {
     let audio: AudioContext | undefined;
+    let sound: AudioBuffer | undefined;
+    let closed = false;
+    const request = new AbortController();
     let lastSound = -Infinity;
     const activate = () => {
       try {
@@ -32,24 +35,27 @@ export function useRoom(roomId: string, userId: string) {
         if (audio.state === "suspended") void audio.resume().catch(() => {});
       } catch { /* Audio may be disabled in the browser. */ }
     };
+    void fetch("/chat-notification.wav", { signal: request.signal })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const bytes = await response.arrayBuffer();
+        if (closed) return;
+        audio ??= new AudioContext();
+        sound = await audio.decodeAudioData(bytes);
+      }).catch(() => {});
     document.addEventListener("pointerdown", activate);
     document.addEventListener("keydown", activate);
     notifyMessage.current = () => {
-      if (audio?.state !== "running" || audio.currentTime - lastSound < 0.1) return;
-      const start = audio.currentTime;
-      lastSound = start;
-      const tone = audio.createOscillator();
-      const envelope = audio.createGain();
-      tone.frequency.setValueAtTime(190, start);
-      tone.frequency.exponentialRampToValueAtTime(105, start + 0.09);
-      envelope.gain.setValueAtTime(0.001, start);
-      envelope.gain.exponentialRampToValueAtTime(0.15, start + 0.012);
-      envelope.gain.exponentialRampToValueAtTime(0.001, start + 0.115);
-      tone.connect(envelope).connect(audio.destination);
-      tone.start();
-      tone.stop(start + 0.12);
+      if (!sound || audio?.state !== "running" || audio.currentTime - lastSound < sound.duration) return;
+      lastSound = audio.currentTime;
+      const sample = audio.createBufferSource();
+      sample.buffer = sound;
+      sample.connect(audio.destination);
+      sample.start();
     };
     return () => {
+      closed = true;
+      request.abort();
       notifyMessage.current = () => {};
       document.removeEventListener("pointerdown", activate);
       document.removeEventListener("keydown", activate);

@@ -11,7 +11,7 @@ const timeLabel = (seconds: number) => seconds >= 3600 ? `${Math.floor(seconds /
 function historySource(item: { key: string; sourceUrl: string | null }, own: boolean) {
   const anime = item.key.match(/^anime:(\d+):(\d+):(\d+)$/);
   const legacy = anime ? `https://kodikplayer.com/find-player?shikimoriID=${anime[1]}&season=${anime[2]}&episode=${anime[3]}` : item.key;
-  const source = parseSource(item.sourceUrl || legacy);
+  const source = (item.sourceUrl ? parseSource(item.sourceUrl) : null) ?? parseSource(legacy);
   if (!source || own) return source;
   if (source.provider === "file" || source.provider === "peertube") return null;
   if (source.provider === "rutube" && new URL(source.url).searchParams.has("p")) return null;
