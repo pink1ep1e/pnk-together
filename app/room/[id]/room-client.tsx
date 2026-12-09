@@ -698,7 +698,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
           <button type="button" aria-pressed={tab === "settings"} onClick={() => setTab("settings")}><Icon name="SettingsIcon" size={16} /> Настройки</button>
         </div>
         <RoomChat active={tab === "chat"} messages={messages} userId={user.id} identityOrigin={identityOrigin}
-          online={online} onSend={(value) => send("room:message", value)} />
+          online={online} onSend={(value) => send("room:message", value)} onReaction={(value) => send("room:reaction", value)} />
         {tab === "settings" && <div className="room-settings">
           {user.isGuest && <GuestName name={profile.name} online={online} onSave={(name) => send("room:guest-name", { name })} />}
           <section aria-label="Настройки комнаты" className="room-settings-card">
@@ -708,7 +708,7 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
             <h2>Пригласить друзей</h2>
             {friends.length ? friends.map((person) => <div className="participant" key={person.id}>
               <Avatar person={person} identityOrigin={identityOrigin} />
-              <a className="participant-name" href={`/profile/${encodeURIComponent(person.id)}`}><strong>{person.name}</strong></a>
+              <a className="participant-name" href={`/profile/${encodeURIComponent(person.id)}`} target="_blank" rel="noopener noreferrer"><strong>{person.name}</strong></a>
               <button type="button" className="button secondary" disabled={!online || invited.includes(person.id)}
                 onClick={async () => { if (await send("room:invite", { userId: person.id })) setInvited((items) => [...items, person.id]); }}>
                 {invited.includes(person.id) ? "Отправлено" : "Пригласить"}
@@ -718,9 +718,12 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
           <section aria-label="Участники комнаты" className="room-settings-card">
             <h2>Участники <span>{people.length}</span></h2>
             {people.map((person) => <div className="participant" key={person.id}>
-              <Avatar person={person} identityOrigin={identityOrigin} />
+              {person.id.startsWith("guest_") || user.isGuest ? <Avatar person={person} identityOrigin={identityOrigin} /> :
+                <a href={`/profile/${encodeURIComponent(person.id)}`} target="_blank" rel="noopener noreferrer" aria-label={`Профиль ${person.name}`}>
+                  <Avatar person={person} identityOrigin={identityOrigin} />
+                </a>}
               <div className="participant-name">{person.id.startsWith("guest_") || user.isGuest ? <strong>{person.name}</strong>
-                : <a href={`/profile/${encodeURIComponent(person.id)}`}><strong>{person.name}</strong></a>}
+                : <a href={`/profile/${encodeURIComponent(person.id)}`} target="_blank" rel="noopener noreferrer"><strong>{person.name}</strong></a>}
                 {person.id === room.ownerId && <span className="role-label">Ведущий</span>}</div>
               <span className="participant-time">{viewingStatus(person).time}</span>
               {owner && person.id !== user.id && <button className="icon-button" type="button"

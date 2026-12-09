@@ -2,13 +2,21 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
-import type { ChatMessage, EpisodeCommand, GuestNameCommand, MessageCommand, Person, PlaybackCommand, RoomInvite, RoomPerson, RoomPlayback, Snapshot, WatchPosition, WatchReport } from "@/lib/room";
+import type { ChatMessage, EpisodeCommand, GuestNameCommand, MessageCommand, Person, PlaybackCommand, ReactionCommand, ReactionEvent, RoomInvite, RoomPerson, RoomPlayback, Snapshot, WatchPosition, WatchReport } from "@/lib/room";
 
 function mergeMessages(existing: ChatMessage[], incoming: ChatMessage[]) {
   return [...new Map([...existing, ...incoming].map((item) => [item.id, item])).values()]
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)).slice(-100);
 }
 
+function updateReaction(messages: ChatMessage[], { messageId, active, person }: ReactionEvent) {
+  return messages.map((message) => {
+    if (message.id !== messageId) return message;
+    const reactions = message.reactions ?? [];
+    if (active && reactions.some(({ id }) => id === person.id)) return message;
+    return { ...message, reactions: active ? [...reactions, person] : reactions.filter(({ id }) => id !== person.id) };
+  });
+}
 export function useRoom(roomId: string, userId: string) {
   const conn = useRef<Socket | null>(null);
   const clock = useRef(0);
@@ -77,6 +85,7 @@ export function useRoom(roomId: string, userId: string) {
     conn.current = socket;
     let closed = false;
     let connection = 0;
+    let duringSnapshot: ReactionEvent[] | undefined;
     let retry: number | undefined;
     async function ping() {
       const started = Date.now();
@@ -92,6 +101,8 @@ export function useRoom(roomId: string, userId: string) {
     let terminal = false;
     async function refresh() {
       const attempt = ++connection;
+      const reactions: ReactionEvent[] = [];
+      duringSnapshot = reactions;
       try {
         const [snapshot] = await Promise.all([
           socket.timeout(6000).emitWithAck("room:snapshot", null) as Promise<Snapshot & { error?: string }>,
@@ -101,7 +112,7 @@ export function useRoom(roomId: string, userId: string) {
         if (snapshot.error) throw new Error(snapshot.error);
         apply(snapshot.playback);
         setPeople(snapshot.people);
-        setMessages((old) => mergeMessages(old, snapshot.messages));
+        setMessages((old) => reactions.reduce(updateReaction, mergeMessages(old, snapshot.messages)));
         setStatus("online");
         setEpoch((value) => value + 1);
         setError("");
@@ -112,6 +123,8 @@ export function useRoom(roomId: string, userId: string) {
           window.clearTimeout(retry);
           retry = window.setTimeout(() => { if (socket.connected && !document.hidden) void refresh(); }, 3000);
         }
+      } finally {
+        if (duringSnapshot === reactions) duringSnapshot = undefined;
       }
     }
     socket.on("connect", refresh);
@@ -145,6 +158,10 @@ export function useRoom(roomId: string, userId: string) {
     socket.on("room:message", (item: ChatMessage) => {
       setMessages((old) => mergeMessages(old, [item]));
       if (item.author.id !== userId) notifyMessage.current();
+    });
+    socket.on("room:reaction", (reaction: ReactionEvent) => {
+      duringSnapshot?.push(reaction);
+      setMessages((old) => updateReaction(old, reaction));
     });
     const leave = () => socket.disconnect();
     const restore = (event: PageTransitionEvent) => { if (event.persisted) wake(); };
@@ -188,7 +205,7 @@ export function useRoom(roomId: string, userId: string) {
     };
   }, [roomId, userId, apply]);
 
-  const send = useCallback(async (event: string, input: PlaybackCommand | EpisodeCommand | MessageCommand | GuestNameCommand | string
+  const send = useCallback(async (event: string, input: PlaybackCommand | EpisodeCommand | MessageCommand | GuestNameCommand | ReactionCommand | string
     | { userId: string } | { url: string; title?: string; kind?: string; key?: string }) => {
     const socket = conn.current;
     if (!socket?.connected) {

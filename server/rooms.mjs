@@ -16,12 +16,14 @@ function playback(room) {
 
 const messageAuthor = { select: { id: true, name: true } };
 const replyPreview = { id: true, text: true, author: messageAuthor };
+const reactions = { orderBy: [{ createdAt: "asc" }, { userId: "asc" }], select: { user: messageAuthor } };
 
 function message(row) {
   const replyTo = row.replyTo && {
     ...row.replyTo, text: row.replyTo.text.length > 180 ? row.replyTo.text.slice(0, 180) + "…" : row.replyTo.text,
   };
-  return { id: row.id, text: row.text, createdAt: row.createdAt.toISOString(), author: row.author, replyTo };
+  return { id: row.id, text: row.text, createdAt: row.createdAt.toISOString(), author: row.author, replyTo,
+    reactions: row.reactions?.map(({ user }) => user) ?? [] };
 }
 
 function validPosition(position) {
@@ -133,7 +135,7 @@ export function bindRooms(io) {
       const [room, rows, online] = await Promise.all([
         db.room.findUniqueOrThrow({ where: { id: roomId } }),
         db.message.findMany({ where: { roomId }, take: 100, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-          include: { author: messageAuthor, replyTo: { select: replyPreview } } }),
+          include: { author: messageAuthor, replyTo: { select: replyPreview }, reactions } }),
         people(roomId),
       ]);
       return { playback: playback(room), messages: rows.reverse().map(message), people: online };
@@ -300,6 +302,19 @@ export function bindRooms(io) {
         ...(input.kind === "seek" && current.source.provider === "kodik" ? { seekedBy: socket.id } : {}) };
       channel.emit("room:playback", next);
       return { playback: next };
+    });
+
+    handle("room:reaction", async (input) => {
+      const { messageId, active } = input ?? {};
+      if (!validProfileId(messageId) || typeof active !== "boolean" ||
+        !await db.message.findFirst({ where: { id: messageId, roomId }, select: { id: true } })) {
+        return { error: "Сообщение для реакции недоступно." };
+      }
+      const data = { messageId, userId: user.id };
+      const result = active ? await db.messageReaction.createMany({ data, skipDuplicates: true }) :
+        await db.messageReaction.deleteMany({ where: data });
+      if (result.count) channel.emit("room:reaction", { messageId, active, person: user });
+      return {};
     });
 
     handle("room:message", async (input) => {

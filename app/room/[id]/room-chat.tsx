@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import "@/app/chat-emoji-font.css";
 import { Avatar } from "@/components/avatar";
 import { Icon } from "@/components/icon";
-import type { ChatMessage, MessageCommand, MessagePreview } from "@/lib/room";
+import type { ChatMessage, MessageCommand, MessagePreview, ReactionCommand } from "@/lib/room";
 
 const chatTime = new Intl.DateTimeFormat("ru", { hour: "2-digit", minute: "2-digit" });
 const emojis = ["😀", "😂", "🥹", "😍", "😎", "🤔", "😮", "😢", "😭", "😅", "🤯", "🙈", "👍", "👏", "🙌", "❤️", "🔥", "🍿"];
@@ -38,13 +38,14 @@ function Quote({ message, nativeEmoji }: { message: MessagePreview; nativeEmoji:
   return <div className="chat-quote"><strong>{message.author.name}</strong><span><ChatText text={message.text} nativeEmoji={nativeEmoji} /></span></div>;
 }
 
-export function RoomChat({ active, messages, userId, identityOrigin, online, onSend }: {
+export function RoomChat({ active, messages, userId, identityOrigin, online, onSend, onReaction }: {
   active: boolean;
   messages: ChatMessage[];
   userId: string;
   identityOrigin: string;
   online: boolean;
   onSend: (message: MessageCommand) => Promise<boolean>;
+  onReaction: (reaction: ReactionCommand) => Promise<boolean>;
 }) {
   const log = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -55,6 +56,9 @@ export function RoomChat({ active, messages, userId, identityOrigin, online, onS
   const [reply, setReply] = useState<MessagePreview | null>(null);
   const [showEmojis, setShowEmojis] = useState(false);
   const [nativeEmoji, setNativeEmoji] = useState(false);
+  const [falling, setFalling] = useState<string | null>(null);
+  const pendingReactions = useRef(new Set<string>());
+  const lastMessageId = messages.at(-1)?.id;
 
   useEffect(() => {
     setNativeEmoji(/Mac|iPhone|iPad|iPod/.test(navigator.platform));
@@ -62,7 +66,17 @@ export function RoomChat({ active, messages, userId, identityOrigin, online, onS
 
   useEffect(() => {
     if (active && log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [active, messages]);
+  }, [active, lastMessageId]);
+
+  async function react(messageId: string, active: boolean) {
+    if (!online || pendingReactions.current.has(messageId)) return;
+    pendingReactions.current.add(messageId);
+    try {
+      if (await onReaction({ messageId, active }) && active) setFalling(messageId);
+    } finally {
+      pendingReactions.current.delete(messageId);
+    }
+  }
 
   useEffect(() => {
     if (!showEmojis) return;
@@ -109,16 +123,37 @@ export function RoomChat({ active, messages, userId, identityOrigin, online, onS
         const own = item.author.id === userId;
         const startsGroup = messages[index - 1]?.author.id !== item.author.id;
         const endsGroup = messages[index + 1]?.author.id !== item.author.id;
+        const reactions = item.reactions ?? [];
+        const reacted = reactions.some(({ id }) => id === userId);
         return <div className={own ? "chat-message own-message" : "chat-message"} key={item.id}>
           <div className="chat-avatar">
-            {endsGroup && <Avatar person={item.author} identityOrigin={identityOrigin} />}
+            {endsGroup && (item.author.id.startsWith("guest_") ? <Avatar person={item.author} identityOrigin={identityOrigin} /> :
+              <a href={`/profile/${encodeURIComponent(item.author.id)}`} target="_blank" rel="noopener noreferrer" aria-label={`Профиль ${item.author.name}`}>
+                <Avatar person={item.author} identityOrigin={identityOrigin} />
+              </a>)}
           </div>
-          <div className="chat-bubble">
+          <div className="chat-bubble" onDoubleClick={(event) => {
+            if (event.target instanceof Element && event.target.closest("a, button")) return;
+            event.preventDefault();
+            if (!reacted) void react(item.id, true);
+          }}>
+            {falling === item.id && <span className="chat-heart-drop" aria-hidden="true"
+              onAnimationEnd={() => setFalling((value) => value === item.id ? null : value)}><Emoji value="❤️" /></span>}
             {startsGroup && (item.author.id.startsWith("guest_") ? <span className="chat-name">{item.author.name}</span> :
-              <a className="chat-name" href={`/profile/${encodeURIComponent(item.author.id)}`}>{item.author.name}</a>)}
+              <a className="chat-name" href={`/profile/${encodeURIComponent(item.author.id)}`} target="_blank" rel="noopener noreferrer">{item.author.name}</a>)}
             {item.replyTo && <Quote message={item.replyTo} nativeEmoji={nativeEmoji} />}
             <p><ChatText text={item.text} nativeEmoji={nativeEmoji} /></p>
-            <time dateTime={item.createdAt}>{chatTime.format(new Date(item.createdAt))}</time>
+            <div className="chat-message-meta">
+              <button type="button" className={reactions.length ? "chat-reaction" : "chat-reaction chat-reaction-empty"}
+                aria-pressed={reacted} disabled={!online} aria-label={`Реакция «Сердце»${reactions.length ? `, ${reactions.length}` : ""}`}
+                title={reactions.length ? reactions.map(({ name }) => name).join(", ") : "Поставить сердечко"}
+                onClick={() => void react(item.id, !reacted)}>
+                <Emoji value="❤️" />
+                {reactions.slice(0, 3).map((person) => <Avatar key={person.id} person={person} identityOrigin={identityOrigin} />)}
+                {reactions.length > 3 && <span>+{reactions.length - 3}</span>}
+              </button>
+              <time dateTime={item.createdAt}>{chatTime.format(new Date(item.createdAt))}</time>
+            </div>
           </div>
           <button type="button" className="chat-reply" aria-label={`Ответить на сообщение от ${item.author.name}`} title="Ответить" onClick={() => {
             setReply(item);

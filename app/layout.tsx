@@ -6,7 +6,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: { default: "PNK Together — смотрите вместе", template: "%s · PNK Together" },
   description: "Создайте комнату, пригласите друзей и смотрите кино, сериалы и видео вместе.",
-  icons: { icon: "/cherry-hug.png" },
+  icons: { icon: "/together-mark.svg" },
   openGraph: {
     title: "PNK Together — смотрите вместе",
     description: "Создайте комнату и пригласите друзей на совместный просмотр.",

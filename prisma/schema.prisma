@@ -17,6 +17,7 @@ model User {
   sessions  Session[]
   rooms     Room[]
   messages  Message[]
+  reactions MessageReaction[]
   watchDays WatchDay[]
   watchHistory WatchProgress[]
   friendshipsFrom Friendship[] @relation("FriendFrom")
@@ -125,7 +126,19 @@ model Message {
   replyToId String?
   replyTo   Message? @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
   replies   Message[] @relation("MessageReplies")
+  reactions MessageReaction[]
 
   @@index([roomId, createdAt])
   @@index([replyToId])
+}
+
+model MessageReaction {
+  messageId String
+  userId String
+  createdAt DateTime @default(now())
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, userId])
+  @@index([userId])
 }
