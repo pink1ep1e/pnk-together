@@ -1,4 +1,5 @@
 import { notFound, redirect } from "next/navigation";
+import { AchievementDisclosure } from "./achievement-disclosure";
 import Image from "next/image";
 import { Avatar } from "@/components/avatar";
 import { Header } from "@/components/header";
@@ -92,10 +93,9 @@ export default async function ProfilePage({ params, searchParams }: {
           <h2>Достижения</h2><span>{awards.filter((award) => award.earned).length} из {awards.length}</span>
         </div>
         <AchievementCards awards={awards.slice(0, 6)} />
-        <details className="profile-more-awards">
-          <summary>Остальные достижения</summary>
+        <AchievementDisclosure count={awards.length - 6}>
           <AchievementCards awards={awards.slice(6)} />
-        </details>
+        </AchievementDisclosure>
       </section>
       {own && invitations.some(({ room }) => active(room)) && <section className="profile-card">
         <h2>Приглашения</h2><ul className="profile-list">{invitations.filter(({ room }) => active(room)).map(({ room }) =>
