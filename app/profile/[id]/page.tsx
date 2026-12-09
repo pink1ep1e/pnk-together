@@ -29,8 +29,7 @@ function FriendAction({ id, action, children }: { id: string; action: "request" 
 function AchievementCards({ awards }: { awards: Achievement[] }) {
   return <ul className="profile-awards">{awards.map((award) => <li key={award.id} data-earned={award.earned}>
     <span className="achievement-medal">
-      <Image className="achievement-art" src={`/achievement-art/${award.art}.webp`} width={48} height={48} unoptimized alt="" />
-      {award.earned && <i className="achievement-earned" aria-hidden="true">✓</i>}
+      <Image className="achievement-art" src={`/achievement-art/${award.art}-faceted.webp`} width={64} height={64} unoptimized alt="" />
     </span>
     <strong>{award.title}</strong><small>{award.goal}</small>
     {award.earned && <span className="visually-hidden">Получено</span>}

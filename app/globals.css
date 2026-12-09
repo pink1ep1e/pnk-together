@@ -50,11 +50,10 @@ h1, h2, h3, p { margin: 0; }
 .profile-awards li { min-width: 0; padding: 13px 8px 11px; text-align: center; border-radius: 15px; background: var(--field); overflow-wrap: anywhere; }
 .profile-awards strong { display: block; font-size: 14px; line-height: 1.25; }
 .profile-awards small { margin-top: 5px; line-height: 1.3; }
-.achievement-medal { position: relative; display: grid; place-items: center; width: 58px; height: 58px; margin: 0 auto 8px; border-radius: 17px; background: #252831; }
-.achievement-art { width: 42px; height: 42px; object-fit: contain; opacity: .55; filter: grayscale(1); }
-.profile-awards [data-earned="true"] .achievement-medal { background: #1d3762; }
+.achievement-medal { display: grid; place-items: center; width: 72px; height: 72px; margin: 0 auto 8px; border-radius: 20px; background: radial-gradient(ellipse at 50% 62%, #252936, transparent 75%); }
+.achievement-art { width: 64px; height: 64px; object-fit: contain; opacity: .6; filter: grayscale(1); }
+.profile-awards [data-earned="true"] .achievement-medal { background: radial-gradient(ellipse at 50% 62%, #223d67, transparent 75%); }
 .profile-awards [data-earned="true"] .achievement-art { opacity: 1; filter: none; }
-.achievement-earned { display: grid; place-items: center; position: absolute; inset: auto -3px -3px auto; width: 19px; height: 19px; border: 2px solid var(--field); border-radius: 50%; color: white; background: var(--blue); font: normal 11px/1 system-ui; }
 .profile-more-awards { margin-top: 9px; }
 .profile-more-awards summary { width: fit-content; padding: 6px 3px; color: #9dc5ff; cursor: pointer; font-size: 14px; }
 .profile-more-awards[open] summary { margin-bottom: 6px; }
@@ -419,6 +418,9 @@ a.chat-name:hover { text-decoration: underline; }
 .participant-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .participant-name .role-label { display: block; }
 .participant-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.participant-remove { flex: none; min-height: 36px; border: 0; border-radius: 10px; padding: 0 9px; color: #ff9aab; background: #b9415320; font-size: 12px; font-weight: 650; transition: background .16s, color .16s; }
+.participant-remove:hover:not(:disabled) { color: #ffc0ca; background: #b9415340; }
+.participant-remove:focus-visible { outline-color: #ff9aab; }
 
 @media (max-width: 950px) {
   :root { --gutter: 16px; }

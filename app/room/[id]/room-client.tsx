@@ -726,10 +726,10 @@ export function RoomClient({ room, user, identityOrigin }: { room: RoomInfo; use
                 : <a href={`/profile/${encodeURIComponent(person.id)}`} target="_blank" rel="noopener noreferrer"><strong>{person.name}</strong></a>}
                 {person.id === room.ownerId && <span className="role-label">Ведущий</span>}</div>
               <span className="participant-time">{viewingStatus(person).time}</span>
-              {owner && person.id !== user.id && <button className="icon-button" type="button"
-                aria-label={`Исключить ${person.name}`} title="Исключить из комнаты" disabled={!online}
+              {owner && person.id !== user.id && <button className="participant-remove" type="button"
+                aria-label={`Исключить ${person.name}`} disabled={!online}
                 onClick={() => { if (window.confirm(`Исключить ${person.name} из комнаты?`)) void send("room:kick", { userId: person.id }); }}>
-                <Icon name="XIcon" size={15} />
+                Исключить
               </button>}
             </div>)}
           </section>
