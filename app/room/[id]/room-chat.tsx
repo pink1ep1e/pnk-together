@@ -56,7 +56,8 @@ export function RoomChat({ active, messages, userId, identityOrigin, online, onS
   const [reply, setReply] = useState<MessagePreview | null>(null);
   const [showEmojis, setShowEmojis] = useState(false);
   const [nativeEmoji, setNativeEmoji] = useState(false);
-  const [falling, setFalling] = useState<string | null>(null);
+  const [pulse, setPulse] = useState<{ messageId: string; token: number } | null>(null);
+  const nextPulse = useRef(0);
   const pendingReactions = useRef(new Set<string>());
   const lastMessageId = messages.at(-1)?.id;
 
@@ -71,8 +72,10 @@ export function RoomChat({ active, messages, userId, identityOrigin, online, onS
   async function react(messageId: string, active: boolean) {
     if (!online || pendingReactions.current.has(messageId)) return;
     pendingReactions.current.add(messageId);
+    const token = ++nextPulse.current;
+    if (active) setPulse({ messageId, token });
     try {
-      if (await onReaction({ messageId, active }) && active) setFalling(messageId);
+      if (!await onReaction({ messageId, active })) setPulse((value) => value?.token === token ? null : value);
     } finally {
       pendingReactions.current.delete(messageId);
     }
@@ -132,26 +135,41 @@ export function RoomChat({ active, messages, userId, identityOrigin, online, onS
                 <Avatar person={item.author} identityOrigin={identityOrigin} />
               </a>)}
           </div>
-          <div className="chat-bubble" onDoubleClick={(event) => {
-            if (event.target instanceof Element && event.target.closest("a, button")) return;
-            event.preventDefault();
-            if (!reacted) void react(item.id, true);
-          }}>
-            {falling === item.id && <span className="chat-heart-drop" aria-hidden="true"
-              onAnimationEnd={() => setFalling((value) => value === item.id ? null : value)}><Emoji value="❤️" /></span>}
+          <div className="chat-bubble" tabIndex={0} aria-keyshortcuts="Space"
+            onMouseDown={(event) => {
+              if (event.button === 0 && event.detail > 1 && !(event.target instanceof Element && event.target.closest("a, button"))) {
+                event.preventDefault();
+              }
+            }}
+            onDoubleClick={(event) => {
+              if (event.target instanceof Element && event.target.closest("a, button")) return;
+              event.preventDefault();
+              const selection = window.getSelection();
+              if (selection?.anchorNode && event.currentTarget.contains(selection.anchorNode)) selection.removeAllRanges();
+              if (!reacted) void react(item.id, true);
+            }}
+            onKeyDown={(event) => {
+              if (event.target !== event.currentTarget || event.key !== " ") return;
+              event.preventDefault();
+              if (!event.repeat) void react(item.id, !reacted);
+            }}>
             {startsGroup && (item.author.id.startsWith("guest_") ? <span className="chat-name">{item.author.name}</span> :
               <a className="chat-name" href={`/profile/${encodeURIComponent(item.author.id)}`} target="_blank" rel="noopener noreferrer">{item.author.name}</a>)}
             {item.replyTo && <Quote message={item.replyTo} nativeEmoji={nativeEmoji} />}
             <p><ChatText text={item.text} nativeEmoji={nativeEmoji} /></p>
             <div className="chat-message-meta">
-              <button type="button" className={reactions.length ? "chat-reaction" : "chat-reaction chat-reaction-empty"}
-                aria-pressed={reacted} disabled={!online} aria-label={`Реакция «Сердце»${reactions.length ? `, ${reactions.length}` : ""}`}
-                title={reactions.length ? reactions.map(({ name }) => name).join(", ") : "Поставить сердечко"}
+              {pulse?.messageId === item.id && <span className="chat-heart-pulse" key={pulse.token} aria-hidden="true"
+                onAnimationEnd={() => setPulse((value) => value?.token === pulse.token ? null : value)}>
+                <Emoji value="❤️" />
+              </span>}
+              {reactions.length > 0 && <button type="button" className="chat-reaction"
+                aria-pressed={reacted} disabled={!online} aria-label={`Реакция «Сердце», ${reactions.length}`}
+                title={reactions.map(({ name }) => name).join(", ")}
                 onClick={() => void react(item.id, !reacted)}>
                 <Emoji value="❤️" />
                 {reactions.slice(0, 3).map((person) => <Avatar key={person.id} person={person} identityOrigin={identityOrigin} />)}
                 {reactions.length > 3 && <span>+{reactions.length - 3}</span>}
-              </button>
+              </button>}
               <time dateTime={item.createdAt}>{chatTime.format(new Date(item.createdAt))}</time>
             </div>
           </div>
